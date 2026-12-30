@@ -21,6 +21,8 @@ const PIXEL_SPRITES: Partial<Record<IdCarta, string>> = {
   brisol: '/src/assets/images/pixel_sprite_hada_1798406947947.jpg',
   nyra: '/src/assets/images/pixel_sprite_hada_1798406947947.jpg',
   lunet: '/src/assets/images/pixel_sprite_hada_1798406947947.jpg',
+  cometa: '/src/assets/images/pixel_sprite_cometa_1798580565714.jpg',
+  eclipse: '/src/assets/images/pixel_sprite_eclipse_1798580567325.jpg',
 };
 
 const SPRITE_FILTERS: Partial<Record<IdCarta, { imgClass: string; overlayClass?: string }>> = {
@@ -172,6 +174,20 @@ const PALETAS: Record<IdCarta, PaletaCarta> = {
     glow: '#9ce6ff',
     ring: '#c9f2ff',
     star: '#ebfaff',
+  },
+  cometa: {
+    bg1: '#7a3b0b',
+    bg2: '#1f0d05',
+    glow: '#ffd24d',
+    ring: '#fff0a6',
+    star: '#fffbe6',
+  },
+  eclipse: {
+    bg1: '#351c63',
+    bg2: '#09091c',
+    glow: '#a5b4fc',
+    ring: '#c4b5fd',
+    star: '#f5f3ff',
   },
   aumento: {
     bg1: '#852236',
@@ -509,6 +525,23 @@ function renderFigura(id: IdCarta, uid: string, naturalezaLider?: Naturaleza): R
           <circle cx="28.5" cy="28" r="1.9" fill="#10253b" />
           <circle cx="35.5" cy="28" r="1.9" fill="#10253b" />
           <path d="M36 3a8 8 0 1 0 5.5 12.8A6.5 6.5 0 0 1 36 3z" fill="#eefbff" />
+        </g>
+      );
+    case 'cometa':
+      return (
+        <g>
+          <path d="M8 54L38 24l10 10L18 58z" fill="#f59e0b" opacity="0.85" />
+          <path d="M12 52L42 22l6 6L18 56z" fill="#fef08a" />
+          <circle cx="44" cy="20" r="10" fill="#fde047" stroke="#fffbeb" strokeWidth="2" />
+          <circle cx="44" cy="20" r="5" fill="#ffffff" />
+        </g>
+      );
+    case 'eclipse':
+      return (
+        <g>
+          <circle cx="32" cy="32" r="18" fill="#818cf8" opacity="0.45" />
+          <circle cx="32" cy="32" r="14" fill="#09091c" stroke="#c4b5fd" strokeWidth="2.4" />
+          <path d="M24 14l2 5M42 16l-3 4M12 32h5M47 32h5M32 50v5" stroke="#e0e7ff" strokeWidth="1.6" strokeLinecap="round" />
         </g>
       );
     case 'aumento':

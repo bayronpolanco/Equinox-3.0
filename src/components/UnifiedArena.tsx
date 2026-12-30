@@ -23,6 +23,7 @@ import {
   calcularDanioAUnidad,
   claveJoyaDe,
   esDia,
+  esVoladora,
   joyasRecuperables,
   nombreCarta,
   nombreCarril,
@@ -31,6 +32,7 @@ import {
   obtenerProtectorDe,
   obtenerResucitadoraDisponible,
   puedeAtacar,
+  puedeAtacarObjetivoPorCarril,
   puedeCubrir,
   puedeUnirArqueros,
   puedeUsarEdificio,
@@ -62,6 +64,8 @@ interface UnifiedArenaProps {
   puedeCubrirSeleccionado?: boolean;
   puedeUnirGemelosSeleccionado?: boolean;
   puedeDividirGemelosSeleccionado?: boolean;
+  puedeEstocadaSeleccionado?: boolean;
+  puedeAtraerSeleccionado?: boolean;
   puedeInvocarHadaSeleccionado?: boolean;
   arrastreMano?: { indiceMano: number; id: IdCarta } | null;
   inspeccionUnidad: InspeccionCampo | null;
@@ -70,6 +74,8 @@ interface UnifiedArenaProps {
   onIniciarCubrirSeleccionado?: () => void;
   onIniciarUnirGemelosSeleccionado?: () => void;
   onIniciarDividirGemelosSeleccionado?: () => void;
+  onIniciarEstocada?: () => void;
+  onIniciarAtraer?: () => void;
   onIniciarLluviaFlechas?: () => void;
   onLluviaFlechasEnCarril?: (carril: Carril) => void;
   onInvocarHadaCampeon?: () => void;
@@ -223,6 +229,8 @@ export const UnifiedArena: React.FC<UnifiedArenaProps> = ({
   brilloEscena = 'medio',
   puedeUnirGemelosSeleccionado = false,
   puedeDividirGemelosSeleccionado = false,
+  puedeEstocadaSeleccionado = false,
+  puedeAtraerSeleccionado = false,
   puedeInvocarHadaSeleccionado = false,
   arrastreMano = null,
   inspeccionUnidad,
@@ -231,6 +239,8 @@ export const UnifiedArena: React.FC<UnifiedArenaProps> = ({
   onIniciarCubrirSeleccionado,
   onIniciarUnirGemelosSeleccionado,
   onIniciarDividirGemelosSeleccionado,
+  onIniciarEstocada,
+  onIniciarAtraer,
   onIniciarLluviaFlechas,
   onLluviaFlechasEnCarril,
   onInvocarHadaCampeon,
@@ -453,24 +463,20 @@ export const UnifiedArena: React.FC<UnifiedArenaProps> = ({
       return rival.defensas.some((d) => d.uid === uid && d.pv > 0);
     }
     if (modo.tipo === 'ATACAR') {
-      const atacante =
-        humano.soldados.find((s) => s.uid === modo.uidAtacante) ??
-        humano.defensas.find((d) => d.uid === modo.uidAtacante && d.id === 'catapulta');
+      const atacante = humano.soldados.find((s) => s.uid === modo.uidAtacante);
       if (!atacante || !puedeAtacar(estado, humano, atacante)) return false;
-      if (atacante.id === 'catapulta') {
-        return esDefensa && rival.defensas.some((d) => d.uid === uid && d.pv > 0);
-      }
-      if (!esDefensa) return true;
-      return rival.defensas.some((d) => d.uid === uid && d.pv > 0);
+      return puedeAtacarObjetivoPorCarril(atacante, rival, uid);
     }
     if (modo.tipo === 'DIVIDIR_GEMELOS') {
       const atacante = humano.soldados.find((s) => s.uid === modo.uidAtacante);
       if (!atacante || !puedeAtacar(estado, humano, atacante)) return false;
-      if (!esDefensa) return true;
-      return rival.defensas.some((d) => d.uid === uid && d.pv > 0);
+      return puedeAtacarObjetivoPorCarril(atacante, rival, uid);
     }
     if (modo.tipo === 'ARIETE') {
       return esDefensa && rival.defensas.some((d) => d.uid === uid);
+    }
+    if (modo.tipo === 'CATAPULTA') {
+      return esDefensa && rival.defensas.some((d) => d.uid === uid && d.pv > 0);
     }
     if (modo.tipo === 'JOYA' && humano.talismanActivo) {
       const obj = objetivosDeHabilidadJoya(
@@ -491,6 +497,21 @@ export const UnifiedArena: React.FC<UnifiedArenaProps> = ({
     if (modo.tipo === 'SOPOR') {
       return !esDefensa && rival.soldados.some((s) => s.uid === uid && s.turnosDormido === 0);
     }
+    if (modo.tipo === 'ESTOCADA_PERFORANTE') {
+      if (esDefensa) return false;
+      const obj = rival.soldados.find((s) => s.uid === uid);
+      if (!obj || esVoladora(obj.id)) return false;
+      if (modo.elegidos.includes(obj.uid)) return true;
+      return modo.carril === undefined || obj.carril === modo.carril;
+    }
+    if (modo.tipo === 'ATRAER') {
+      return (
+        !esDefensa &&
+        rival.soldados.some(
+          (s) => s.uid === uid && s.turnosDormido === 0 && !s.atacoEstaRonda
+        )
+      );
+    }
     return false;
   };
 
@@ -499,6 +520,8 @@ export const UnifiedArena: React.FC<UnifiedArenaProps> = ({
     if (jugador.indice !== 0) return false;
     if (modo.tipo === 'ATACAR' && modo.uidAtacante === uid) return true;
     if (modo.tipo === 'DIVIDIR_GEMELOS' && modo.uidAtacante === uid) return true;
+    if (modo.tipo === 'ESTOCADA_PERFORANTE' && modo.uidAtacante === uid) return true;
+    if (modo.tipo === 'ATRAER' && modo.uidGuardian === uid) return true;
     if (modo.tipo === 'CUBRIR' && modo.uidProtector === uid) return true;
     if (modo.tipo === 'UNIR_GEMELOS' && modo.uidOrigen === uid) return true;
     if (modo.tipo === 'MARTILLO' && modo.uidOrin === uid) return true;
@@ -870,6 +893,15 @@ export const UnifiedArena: React.FC<UnifiedArenaProps> = ({
           : modo.primerObjetivoUid === undefined
             ? '1º -3'
             : '2º -3';
+    } else if (!esHumano && modo.tipo === 'ESTOCADA_PERFORANTE' && target) {
+      etiquetaPreview =
+        modo.elegidos[0] === sol.uid
+          ? '1º -3'
+          : modo.elegidos.length === 0
+            ? '1º -3'
+            : '2º -2';
+    } else if (!esHumano && modo.tipo === 'ATRAER' && target) {
+      etiquetaPreview = 'Atraer';
     }
 
     const buffs = obtenerBuffsArena(jugador, false);
@@ -1073,9 +1105,7 @@ export const UnifiedArena: React.FC<UnifiedArenaProps> = ({
             inspeccionUnidad.uid === def.uid;
           const atacante =
             !esHumano && modo.tipo === 'ATACAR'
-              ? humano.soldados.find((s) => s.uid === modo.uidAtacante) ??
-                humano.defensas.find((d) => d.uid === modo.uidAtacante && d.id === 'catapulta') ??
-                null
+              ? humano.soldados.find((s) => s.uid === modo.uidAtacante) ?? null
               : null;
           const danioPreview =
             atacante && target ? calcularDanioAUnidad(estado, humano, atacante, def, rival) : null;
@@ -1087,6 +1117,8 @@ export const UnifiedArena: React.FC<UnifiedArenaProps> = ({
               : undefined;
           if (!esHumano && modo.tipo === 'ARIETE' && target) {
             etiquetaPreview = def.pv <= 0 ? 'Destruir' : `-${REGLAS.danioArieteOperativa} PV`;
+          } else if (!esHumano && modo.tipo === 'CATAPULTA' && target) {
+            etiquetaPreview = `-${REGLAS.catapultaDanio} Directo`;
           } else if (!esHumano && modo.tipo === 'DIVIDIR_GEMELOS' && target) {
             etiquetaPreview =
               modo.primerObjetivoUid === def.uid
@@ -1426,48 +1458,12 @@ export const UnifiedArena: React.FC<UnifiedArenaProps> = ({
 
     return (
       <div className="flex flex-col items-center px-1 sm:px-2 w-full">
-        <div
-          className={`flex items-center w-full ${
-            esHumano ? 'justify-between gap-2 max-w-[780px]' : 'justify-center'
-          }`}
-        >
-          {/* Extremo izquierdo del pueblo propio: botón Ataque */}
-          {esHumano && (
-            <BotonTributoPueblo
-              tipo="aumento"
-              cantidad={cantAtq}
-              activo={atqActivo}
-              deshabilitado={atqDeshabilitado}
-              subtexto={`${humano.bonosUsadosRonda}/${REGLAS.maxBonosTierraPorRonda} ronda`}
-              onClick={() => {
-                if (atqDeshabilitado) return;
-                onSeleccionarTributo(idxAtq);
-              }}
-              onLongPress={() => onLongPressCarta('aumento')}
-            />
-          )}
-
+        <div className="flex items-center justify-center w-full">
           {/* Centro: Castillo atrás en el eje central cubierto por los 3 edificios realistas sin bordes */}
           <div className="flex flex-col items-center justify-center flex-1 min-w-0">
             {nodoCastillo}
             {nodoEdificios}
           </div>
-
-          {/* Extremo derecho del pueblo propio: botón Defensa */}
-          {esHumano && (
-            <BotonTributoPueblo
-              tipo="proteccion"
-              cantidad={cantDef}
-              activo={defActivo}
-              deshabilitado={defDeshabilitado}
-              subtexto={`${humano.bonosUsadosRonda}/${REGLAS.maxBonosTierraPorRonda} ronda`}
-              onClick={() => {
-                if (defDeshabilitado) return;
-                onSeleccionarTributo(idxDef);
-              }}
-              onLongPress={() => onLongPressCarta('proteccion')}
-            />
-          )}
         </div>
 
         {panelAbiertoAqui && renderPanelEdificio(jugador, panelAbiertoAqui)}
@@ -1587,43 +1583,45 @@ export const UnifiedArena: React.FC<UnifiedArenaProps> = ({
         </div>
       )}
 
-      {/* Semicírculos compactos de Horas en el costado izquierdo con botón Pasar ENTRE ambas */}
+      {/* Cápsula fusionada de Horas + botón Pasar en el costado izquierdo */}
       <div
-        className="absolute left-0 top-1/2 -translate-y-1/2 z-20 flex flex-col items-start gap-1.5 pointer-events-auto"
-        aria-label="Horas disponibles"
+        className="absolute left-0 top-1/2 -translate-y-1/2 z-20 flex flex-col items-stretch overflow-hidden rounded-r-2xl border border-l-0 border-[#e2c680]/55 bg-[#0b1226]/94 shadow-[0_8px_22px_rgba(0,0,0,0.62)] pointer-events-auto"
+        aria-label="Horas disponibles y pasar turno"
       >
         <div
           title={`${rival.lider}: ${rival.horas}/${REGLAS.horasMaximas} horas`}
           aria-label={`Horas de ${rival.lider}: ${rival.horas} de ${REGLAS.horasMaximas}`}
-          className={`eq-hour-semi w-8 h-9 sm:w-9 sm:h-10 border-2 flex items-center justify-center pr-1.5 transition-opacity ${
+          className={`px-2.5 py-1.5 flex flex-col items-center justify-center leading-none border-b border-white/12 transition-colors ${
             estado.activo === 1 && estado.subfase === 'JUGANDO'
-              ? 'border-[#ff9c7a]/95 bg-[#3d1518]/92 text-[#ffe9e0] shadow-[0_0_12px_rgba(255,112,72,0.65)]'
-              : 'border-white/30 bg-[#121629]/82 text-white/80'
+              ? 'bg-[#3d1518]/90 text-[#ffe9e0]'
+              : 'bg-transparent text-[#93c5fd]'
           }`}
         >
-          <span className="text-[13px] sm:text-[14px] font-extrabold tabular-nums leading-none">
-            {rival.horas}
+          <span className="text-[8px] font-bold uppercase tracking-wider opacity-80">Rival</span>
+          <span className="text-[13px] font-extrabold tabular-nums mt-0.5">
+            {rival.horas}h
           </span>
         </div>
         <button
           type="button"
           disabled={estado.subfase !== 'JUGANDO' || estado.activo !== 0}
           onClick={onPasarTurno}
-          className="eq-turn-button px-2 py-1 rounded-r-full text-[9.5px] font-bold tracking-wide whitespace-nowrap disabled:opacity-40"
+          className="px-2.5 py-1.5 text-[9.5px] font-display font-extrabold tracking-wide whitespace-nowrap border-b border-white/12 bg-gradient-to-r from-[#3d2c12] to-[#593a12] hover:from-[#e5b34c] hover:to-[#c99228] hover:text-[#171209] text-[#ffe59e] disabled:bg-[#101830]/60 disabled:from-transparent disabled:to-transparent disabled:text-white/40 transition-colors cursor-pointer disabled:cursor-default"
         >
-          Pasar
+          {estado.subfase === 'JUGANDO' && estado.activo === 0 ? 'Pasar' : '···'}
         </button>
         <div
           title={`Tú (${humano.lider}): ${humano.horas}/${REGLAS.horasMaximas} horas`}
           aria-label={`Tus horas: ${humano.horas} de ${REGLAS.horasMaximas}`}
-          className={`eq-hour-semi w-8 h-9 sm:w-9 sm:h-10 border-2 flex items-center justify-center pr-1.5 transition-opacity ${
+          className={`px-2.5 py-1.5 flex flex-col items-center justify-center leading-none transition-colors ${
             estado.activo === 0 && estado.subfase === 'JUGANDO'
-              ? 'border-[#8be0ff]/95 bg-[#0c2747]/94 text-[#e3f7ff] shadow-[0_0_12px_rgba(86,204,255,0.7)]'
-              : 'border-white/30 bg-[#121629]/82 text-white/80'
+              ? 'bg-[#1f2937]/90 text-[#fde68a]'
+              : 'bg-transparent text-white/75'
           }`}
         >
-          <span className="text-[13px] sm:text-[14px] font-extrabold tabular-nums leading-none">
-            {humano.horas}
+          <span className="text-[8px] font-bold uppercase tracking-wider text-[#fbbf24]">TÚ</span>
+          <span className="text-[13px] font-extrabold tabular-nums mt-0.5">
+            {humano.horas}h
           </span>
         </div>
       </div>
@@ -1666,9 +1664,7 @@ export const UnifiedArena: React.FC<UnifiedArenaProps> = ({
             {dia ? <Flame className="w-3 h-3" /> : <Snowflake className="w-3 h-3" />}
             {dia ? 'Solar' : 'Lunar'}
           </span>
-          <span className="text-[11.5px] sm:text-[12px] font-semibold text-white leading-tight truncate">
-            {textoGuia}
-          </span>
+          <span className="sr-only" aria-live="polite">{textoGuia}</span>
         </div>
 
         <div className="flex items-center gap-1 shrink-0 flex-wrap">
@@ -1781,6 +1777,30 @@ export const UnifiedArena: React.FC<UnifiedArenaProps> = ({
             >
               <Swords className="w-3 h-3" />
               Lluvia 2
+            </button>
+          )}
+
+          {puedeEstocadaSeleccionado && onIniciarEstocada && (
+            <button
+              type="button"
+              onClick={onIniciarEstocada}
+              title="Estocada perforante (trascendido): 3 de daño al 1º y 2 de daño al 2º del mismo carril"
+              className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-[#fde68a]/85 bg-gradient-to-b from-[#b45309] to-[#7c2d12] hover:brightness-115 text-[#fffbeb] text-[10.5px] font-semibold cursor-pointer"
+            >
+              <Swords className="w-3 h-3" />
+              Estocada 3+2
+            </button>
+          )}
+
+          {puedeAtraerSeleccionado && onIniciarAtraer && (
+            <button
+              type="button"
+              onClick={onIniciarAtraer}
+              title="Atraer (trascendido): obliga a un enemigo despierto a atacar a este Guardián"
+              className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-[#7dd3fc]/85 bg-gradient-to-b from-[#0284c7] to-[#1e3a8a] hover:brightness-115 text-[#e0f2fe] text-[10.5px] font-semibold cursor-pointer"
+            >
+              <Shield className="w-3 h-3" />
+              Atraer
             </button>
           )}
 
@@ -1926,6 +1946,48 @@ export const UnifiedArena: React.FC<UnifiedArenaProps> = ({
         {renderFilaSoldados(humano)}
         {renderFilaDefensas(humano)}
         {renderPuebloDetras(humano)}
+        {(() => {
+          const cantAtq = humano.mano.filter((id) => id === 'aumento').length;
+          const cantDef = humano.mano.filter((id) => id === 'proteccion').length;
+          const idxAtq = humano.mano.indexOf('aumento');
+          const idxDef = humano.mano.indexOf('proteccion');
+          const esMiTurno2D = estado.subfase === 'JUGANDO' && estado.activo === 0;
+          const sinCupo = humano.bonosUsadosRonda >= REGLAS.maxBonosTierraPorRonda;
+          const disAtq = !esMiTurno2D || cantAtq === 0 || sinCupo;
+          const disDef = !esMiTurno2D || cantDef === 0 || sinCupo;
+          return (
+            <div
+              role="group"
+              aria-label="Cartas de bono"
+              className="absolute bottom-0 right-0 z-20 inline-flex items-stretch overflow-hidden rounded-tl-xl border-t border-l border-[#e2c680]/60 bg-[#0b1224]/92 shadow-[-4px_-4px_18px_rgba(0,0,0,0.65)]"
+            >
+              <button
+                type="button"
+                disabled={disAtq}
+                onClick={() => {
+                  if (!disAtq && idxAtq >= 0) onSeleccionarTributo(idxAtq);
+                }}
+                title={`Bono +ATQ (${humano.bonosUsadosRonda}/${REGLAS.maxBonosTierraPorRonda} ronda)`}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 border-r border-white/15 bg-gradient-to-b from-[#8f2618] to-[#3d0d09] hover:brightness-115 disabled:opacity-35 text-[10.5px] font-extrabold text-[#ffebd0] cursor-pointer disabled:cursor-not-allowed"
+              >
+                <Swords className="w-3.5 h-3.5 text-[#ffd26a]" />
+                <span className="tabular-nums">{cantAtq}</span>
+              </button>
+              <button
+                type="button"
+                disabled={disDef}
+                onClick={() => {
+                  if (!disDef && idxDef >= 0) onSeleccionarTributo(idxDef);
+                }}
+                title={`Bono +ESC (${humano.bonosUsadosRonda}/${REGLAS.maxBonosTierraPorRonda} ronda)`}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-gradient-to-b from-[#1a4e8c] to-[#0a2040] hover:brightness-115 disabled:opacity-35 text-[10.5px] font-extrabold text-[#e0f5ff] cursor-pointer disabled:cursor-not-allowed"
+              >
+                <Shield className="w-3.5 h-3.5 text-[#7dd3fc]" />
+                <span className="tabular-nums">{cantDef}</span>
+              </button>
+            </div>
+          );
+        })()}
       </div>
     </section>
   );

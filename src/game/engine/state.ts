@@ -275,7 +275,6 @@ export function crearUnidad(
     inmune: false,
     carril,
     avanzado: false,
-    ...(id === 'catapulta' ? { armando: true, turnosArmado: 1 } : {}),
     animacion: opciones?.animacion ?? 'entra',
   };
 }
@@ -296,10 +295,13 @@ export function tomarCartaDelMazo(jugador: EstadoJugador, id: IdCarta): boolean 
   return true;
 }
 
-/** Crea el estado inicial completo de una nueva partida (permite mazo personalizado de 30 cartas). */
+export type FaseInicialOpcion = 'aleatorio' | 'dia' | 'noche';
+
+/** Crea el estado inicial completo de una nueva partida (permite mazo personalizado de 30 cartas y elección de fase inicial). */
 export function crearNuevaPartida(
   liderHumano: NombreLider,
-  mazoPersonalizado?: IdCarta[]
+  mazoPersonalizado?: IdCarta[],
+  faseInicial: FaseInicialOpcion = 'aleatorio'
 ): EstadoPartida {
   const liderRival: NombreLider = liderHumano === 'Kopos' ? 'Neevas' : 'Kopos';
 
@@ -335,7 +337,19 @@ export function crearNuevaPartida(
     bonusLider: 0,
   });
 
-  const primeroEnFase: 0 | 1 = Math.random() < 0.5 ? 0 : 1;
+  const empiezaDia =
+    faseInicial === 'dia' ? true : faseInicial === 'noche' ? false : Math.random() < 0.5;
+  const natFase: Naturaleza = empiezaDia ? 'Día' : 'Noche';
+  const nat0 = NATURALEZA_LIDER[liderHumano];
+  const nat1 = NATURALEZA_LIDER[liderRival];
+  const fav0 = nat0 === natFase;
+  const fav1 = nat1 === natFase;
+  const necesitaDado = fav0 === fav1;
+  // Si uno está a favor en la fase, el otro (desfavorecido) elige primero.
+  const primeroPorFase: 0 | 1 = fav0 && !fav1 ? 1 : 0;
+  const segundoPorFase: 0 | 1 = primeroPorFase === 0 ? 1 : 0;
+  const primeroEnFase: 0 | 1 = necesitaDado ? (Math.random() < 0.5 ? 0 : 1) : primeroPorFase;
+
   const estado: EstadoPartida = {
     jugadores: [
       crearJugador(0, 'Tú', liderHumano, mazoPersonalizado),
@@ -343,11 +357,31 @@ export function crearNuevaPartida(
     ],
     fase: 0,
     ronda: 0,
-    empiezaDia: Math.random() < 0.5,
+    empiezaDia,
     primeroEnFase,
     activo: primeroEnFase,
     paso: [false, false],
-    subfase: 'ELECCION_INICIAL',
+    subfase: 'ELEGIR_DEFENSAS',
+    draftDefensas: {
+      orden: [
+        primeroPorFase,
+        segundoPorFase,
+        segundoPorFase,
+        primeroPorFase,
+        primeroPorFase,
+        segundoPorFase,
+      ],
+      paso: 0,
+      primero: primeroPorFase,
+      motivo: necesitaDado ? 'dado' : 'fase',
+      reservas: [
+        { muralla: 2, torre: 3 },
+        { muralla: 2, torre: 3 },
+      ],
+      ...(necesitaDado
+        ? { dado: { d0: 1, d1: 1, ganador: primeroEnFase, resuelto: false } }
+        : {}),
+    },
     ultimoEquinoccio: null,
     batalla: null,
     ganador: null,
@@ -365,27 +399,21 @@ export function crearNuevaPartida(
     }
   }
 
-  // La IA elige su carta inicial extra priorizando equilibrar defensa menor/soldado.
+  // La IA elige su carta inicial extra priorizando Guardián o Arquero.
   const rival = estado.jugadores[1];
-  const tieneDefensa = rival.mano.includes('muralla') || rival.mano.includes('torre');
-  const eleccionRival: IdCarta = tieneDefensa ? 'guardian' : 'torre';
+  const eleccionRival: IdCarta = rival.mano.includes('guardian') ? 'lancero' : 'guardian';
   if (!tomarCartaDelMazo(rival, eleccionRival)) {
     robarCarta(rival);
-  }
-
-  // Defensas iniciales de regalo: 2 Torres en los costados y 1 Muralla en el centro para ambos jugadores.
-  for (const jugador of estado.jugadores) {
-    jugador.defensas.push(
-      crearUnidad(estado, jugador, 'torre', { carril: 0, animacion: null }),
-      crearUnidad(estado, jugador, 'muralla', { carril: 1, animacion: null }),
-      crearUnidad(estado, jugador, 'torre', { carril: 2, animacion: null })
-    );
   }
 
   sortearResidentes(estado);
   registrar(
     estado,
-    `Comienza ${nombreFase(estado)}. Primer turno: ${estado.jugadores[primeroEnFase].nombre}.`
+    `Comienza ${nombreFase(estado)}. ${
+      necesitaDado
+        ? 'Ambos líderes son de la misma naturaleza: tirad el dado para definir el orden de defensas (A B B A A B).'
+        : `${estado.jugadores[primeroPorFase].nombre} no está a favor en fase y elige defensas primero (orden A B B A A B).`
+    }`
   );
 
   return estado;

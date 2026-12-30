@@ -10,7 +10,7 @@ import {
   sinDefensasOperativas,
 } from './state';
 
-/** Indica si una carta ataca a distancia (puede disparar a través de cualquier carril y dañar voladoras). */
+/** Indica si una carta ataca a distancia (puede disparar a través de cualquier carril). */
 export function esUnidadADistancia(id: IdCarta): boolean {
   return (
     id === 'lancero' ||
@@ -22,7 +22,7 @@ export function esUnidadADistancia(id: IdCarta): boolean {
   );
 }
 
-/** Indica si una carta es una unidad voladora (ocupa carril aéreo; solo unidades a distancia pueden dañarla). */
+/** Indica si una carta es una hada voladora (ocupa carril aéreo; solo otras hadas pueden dañarla). */
 export function esVoladora(id: IdCarta): boolean {
   return (
     id === 'helia' ||
@@ -108,13 +108,6 @@ export function puedeAtacarObjetivoPorCarril(
 ): boolean {
   const distancia = esUnidadADistancia(atacante.id);
 
-  // La Catapulta solo puede atacar una vez armada, y únicamente a defensas rivales o al castillo.
-  if (atacante.id === 'catapulta') {
-    if (atacante.armando || atacante.pv <= 0) return false;
-    if (uidObjetivo === null) return true;
-    return defensorJugador.defensas.some((d) => d.uid === uidObjetivo && d.pv > 0);
-  }
-
   if (uidObjetivo === null) {
     if (distancia) {
       return sinDefensasOperativas(defensorJugador) || sinDefensaEnCarril(defensorJugador, atacante.carril);
@@ -127,8 +120,8 @@ export function puedeAtacarObjetivoPorCarril(
     defensorJugador.defensas.find((d) => d.uid === uidObjetivo && d.pv > 0);
   if (!obj) return false;
 
-  // Las unidades voladoras solo pueden ser atacadas por unidades a distancia (arqueros u otras hadas)
-  if (esVoladora(obj.id) && !distancia) return false;
+  // Solo las hadas pueden dañar a otras hadas (son demasiado rápidas para los humanos)
+  if (esVoladora(obj.id) && !esVoladora(atacante.id)) return false;
 
   if (distancia) return true;
   if (obj.carril === atacante.carril) return true;
@@ -136,33 +129,12 @@ export function puedeAtacarObjetivoPorCarril(
   return false;
 }
 
-/** Completa el armado de las Catapultas del jugador cuando comienza su siguiente turno. */
+/** Compatibilidad: la Catapulta ahora es hechizo de daño directo a defensas. */
 export function avanzarArmadoCatapultas(
-  estado: EstadoPartida,
-  jugador: EstadoJugador
+  _estado: EstadoPartida,
+  _jugador: EstadoJugador
 ): void {
-  for (const def of jugador.defensas) {
-    if (def.id !== 'catapulta' || !def.armando) continue;
-    const restantes = (def.turnosArmado ?? 1) - 1;
-    if (restantes > 0) {
-      def.turnosArmado = restantes;
-      continue;
-    }
-    def.armando = false;
-    def.turnosArmado = 0;
-    def.pvMaxBase = REGLAS.catapultaPvArmada;
-    const bonoTauro = jugador.talismanActivo === 'Tauro' ? REGLAS.bonoTauroPvDefensa : 0;
-    const tope = REGLAS.catapultaPvArmada + bonoTauro;
-    if (def.pv > 0) {
-      def.pv = Math.min(tope, def.pv);
-    }
-    def.animacion = 'buff';
-    emitirCambio(estado, def, '¡Armada!', 'atq');
-    registrar(
-      estado,
-      `${jugador.nombre}: la Catapulta termina de armarse (${def.pv}/${tope} PV) y está lista para disparar (3 de daño).`
-    );
-  }
+  // No-op: Catapulta es tipo hechizo.
 }
 
 /** Cambia el carril de un soldado (cuesta 1h). Las defensas no pueden cambiar de carril. */
@@ -240,8 +212,10 @@ export function dispararTorreEnCarril(
 
   const atacante = rivalDe(estado, defensor);
   const objetivo = soloUid
-    ? atacante.soldados.find((s) => s.uid === soloUid && s.avanzado && s.carril === carril)
-    : atacante.soldados.find((s) => s.avanzado && s.carril === carril);
+    ? atacante.soldados.find(
+        (s) => s.uid === soloUid && s.avanzado && s.carril === carril && !esVoladora(s.id)
+      )
+    : atacante.soldados.find((s) => s.avanzado && s.carril === carril && !esVoladora(s.id));
   if (!objetivo) return false;
 
   const danio = REGLAS.danioTorreAuto;
@@ -264,6 +238,39 @@ export function dispararTorreEnCarril(
     `Torre de ${defensor.nombre} (${nombreCarril(carril)}) dispara automáticamente ${danio} de daño a ${objetivo.nombrePropio ?? nombreCarta(objetivo.id, NATURALEZA_LIDER[atacante.lider])}.`
   );
   return true;
+}
+
+/**
+ * Cuando una unidad cuerpo a cuerpo golpea una defensa o el castillo rival, cruza el puente
+ * y queda expuesta al fuego inmediato de las torres enemigas colindantes (mismo carril o adyacentes).
+ */
+function dispararTorresColindantes(
+  estado: EstadoPartida,
+  defensor: EstadoJugador,
+  atacante: EstadoJugador,
+  soldado: UnidadEnMesa,
+  carrilObjetivo: Carril
+): void {
+  if (esUnidadADistancia(soldado.id)) return;
+  soldado.avanzado = true;
+  if (soldado.pv <= 0) return;
+
+  const torres = defensor.defensas.filter(
+    (d) => d.id === 'torre' && d.pv > 0 && Math.abs(d.carril - carrilObjetivo) <= 1
+  );
+  if (torres.length === 0) return;
+
+  const nomAtq = soldado.nombrePropio ?? nombreCarta(soldado.id, NATURALEZA_LIDER[atacante.lider]);
+  for (const torre of torres) {
+    if (soldado.pv <= 0) break;
+    const danio = REGLAS.danioTorreAuto;
+    herirUnidad(estado, atacante, soldado, danio);
+    emitirCambio(estado, torre, '¡Dispara!', 'atq');
+    registrar(
+      estado,
+      `Torre colindante de ${defensor.nombre} (${nombreCarril(torre.carril)}) alcanza a ${nomAtq} al cruzar el puente (${danio} de daño).`
+    );
+  }
 }
 
 /** Dispara todas las torres operativas de un jugador al inicio de su turno. */
@@ -632,7 +639,13 @@ export function ataqueEfectivoDe(
     !atacanteJugador.primerAtaqueAriesUsado
       ? REGLAS.bonoAriesPrimerAtaque
       : 0;
-  return base + soldado.bonusAtaque + bonoFaseDeLider(estado, atacanteJugador) + bonoAries;
+  return (
+    base +
+    soldado.bonusAtaque +
+    (soldado.bonusAtqPermanente ?? 0) +
+    bonoFaseDeLider(estado, atacanteJugador) +
+    bonoAries
+  );
 }
 
 /** Calcula el daño final que recibiría un objetivo (soldado o defensa rival). */
@@ -644,6 +657,7 @@ export function calcularDanioAUnidad(
   defensorJugador: EstadoJugador
 ): number {
   if (objetivo.inmune) return 0;
+  if (esVoladora(objetivo.id) && !esVoladora(atacante.id)) return 0;
 
   let danio =
     ataqueEfectivoDe(estado, atacanteJugador, atacante, true) -
@@ -653,7 +667,7 @@ export function calcularDanioAUnidad(
   if (esDefensaObjetivo) {
     if (atacante.id === 'orin') {
       danio += REGLAS.bonoOrinVsDefensa;
-    } else if (atacante.id !== 'catapulta') {
+    } else {
       danio -= REGLAS.penalizacionNoEnanoVsDefensa;
     }
   }
@@ -751,15 +765,7 @@ export function puedeAtacar(
   soldado: UnidadEnMesa
 ): boolean {
   if (CARTAS[soldado.id].tipo === 'defensa') {
-    return (
-      soldado.id === 'catapulta' &&
-      !soldado.armando &&
-      soldado.pv > 0 &&
-      estado.subfase === 'JUGANDO' &&
-      !soldado.atacoEstaRonda &&
-      soldado.turnosDormido === 0 &&
-      jugador.horas >= REGLAS.costeAtacar
-    );
+    return false;
   }
   return (
     estado.subfase === 'JUGANDO' &&
@@ -777,9 +783,7 @@ export function ejecutarAtaque(
   uidAtacante: string,
   uidObjetivo: string | null
 ): boolean {
-  const soldado =
-    atacanteJugador.soldados.find((s) => s.uid === uidAtacante) ??
-    atacanteJugador.defensas.find((d) => d.uid === uidAtacante && d.id === 'catapulta');
+  const soldado = atacanteJugador.soldados.find((s) => s.uid === uidAtacante);
   if (!soldado || !puedeAtacar(estado, atacanteJugador, soldado)) return false;
 
   const defensorJugador = rivalDe(estado, atacanteJugador);
@@ -832,6 +836,8 @@ export function ejecutarAtaque(
         estado,
         atacanteJugador.indice === 0 ? '¡Has ganado la partida!' : 'El rival ha ganado la partida.'
       );
+    } else {
+      dispararTorresColindantes(estado, defensorJugador, atacanteJugador, soldado, soldado.carril);
     }
     return true;
   }
@@ -896,6 +902,16 @@ export function ejecutarAtaque(
     esPositivo: false,
     esRival: atacanteJugador.indice === 1,
   });
+  const atacoDefensa = defensorJugador.defensas.some((d) => d.uid === objetivoOriginal.uid);
+  if (atacoDefensa) {
+    dispararTorresColindantes(
+      estado,
+      defensorJugador,
+      atacanteJugador,
+      soldado,
+      objetivoOriginal.carril
+    );
+  }
   return true;
 }
 
@@ -935,7 +951,7 @@ export function ejecutarAtaqueDivididoGemelos(
     const orig =
       defensorJugador.soldados.find((s) => s.uid === uid) ??
       defensorJugador.defensas.find((d) => d.uid === uid && d.pv > 0);
-    if (!orig) return null;
+    if (!orig || esVoladora(orig.id)) return null;
     const prot = defensorJugador.soldados.some((s) => s.uid === orig.uid)
       ? obtenerProtectorDe(defensorJugador, orig.uid)
       : null;
@@ -1012,7 +1028,7 @@ export function ejecutarLluviaFlechasGemelos(
   }
   const defensorJugador = rivalDe(estado, atacanteJugador);
   const objetivosRaw: UnidadEnMesa[] = [
-    ...defensorJugador.soldados.filter((s) => s.carril === carrilObjetivo),
+    ...defensorJugador.soldados.filter((s) => s.carril === carrilObjetivo && !esVoladora(s.id)),
     ...defensorJugador.defensas.filter((d) => d.pv > 0 && d.carril === carrilObjetivo),
   ];
   if (objetivosRaw.length === 0) return false;
@@ -1089,4 +1105,166 @@ export function aplicarPasivoCancer(estado: EstadoPartida, jugador: EstadoJugado
     estado,
     `${jugador.nombre}: pasivo de Cáncer cura ${REGLAS.curaCancerPasivo} PV a ${nombreCarta(target.id, NATURALEZA_LIDER[jugador.lider])}.`
   );
+}
+
+/** Indica si un Campeón trascendido puede ejecutar Estocada Perforante (3 de daño al primero y 2 al segundo del mismo carril). */
+export function puedeUsarEstocadaPerforante(
+  estado: EstadoPartida,
+  jugador: EstadoJugador,
+  uidCampeon: string
+): boolean {
+  const camp = jugador.soldados.find((s) => s.uid === uidCampeon && s.id === 'campeon');
+  if (!camp || !camp.trascendida) return false;
+  if (!puedeAtacar(estado, jugador, camp)) return false;
+  const rival = rivalDe(estado, jugador);
+  return rival.soldados.some((s) => !esVoladora(s.id));
+}
+
+/** Ejecuta Estocada Perforante de un Campeón trascendido: 3 de daño al primer enemigo y 2 al segundo en el mismo carril. */
+export function ejecutarEstocadaPerforante(
+  estado: EstadoPartida,
+  atacanteJugador: EstadoJugador,
+  uidCampeon: string,
+  uidObj1: string,
+  uidObj2: string | null
+): boolean {
+  const camp = atacanteJugador.soldados.find((s) => s.uid === uidCampeon && s.id === 'campeon');
+  if (!camp || !camp.trascendida || !puedeAtacar(estado, atacanteJugador, camp)) return false;
+
+  const defensor = rivalDe(estado, atacanteJugador);
+  const orig1 = defensor.soldados.find((s) => s.uid === uidObj1 && !esVoladora(s.id));
+  if (!orig1) return false;
+  const carril = orig1.carril;
+  const orig2 =
+    uidObj2 && uidObj2 !== uidObj1
+      ? defensor.soldados.find((s) => s.uid === uidObj2 && s.carril === carril && !esVoladora(s.id)) ?? null
+      : null;
+
+  const prot1 = obtenerProtectorDe(defensor, orig1.uid);
+  const real1 = prot1 ?? orig1;
+  const prot2 = orig2 ? obtenerProtectorDe(defensor, orig2.uid) : null;
+  const real2 = orig2 ? prot2 ?? orig2 : null;
+
+  atacanteJugador.horas -= REGLAS.costeAtacar;
+  camp.atacoEstaRonda = true;
+  camp.bonusAtaque = 0;
+  camp.animacion = 'ataca';
+
+  const danio1 = 3;
+  const danio2 = 2;
+  herirUnidad(estado, defensor, real1, danio1);
+  let huboMuerte = real1.pv <= 0;
+  if (real2 && real2.uid !== real1.uid && real2.pv > 0) {
+    herirUnidad(estado, defensor, real2, danio2);
+    huboMuerte = huboMuerte || real2.pv <= 0;
+  }
+
+  estado.contadorUid += 1;
+  estado.ataqueDirecto = {
+    uid: estado.contadorUid,
+    atacanteId: camp.id,
+    atacanteUid: camp.uid,
+    defensorIndice: defensor.indice,
+    objetivoUid: real1.uid,
+    objetivoSecundarioUid: real2 && real2.uid !== real1.uid ? real2.uid : undefined,
+    esRival: atacanteJugador.indice === 1,
+    danio: danio1,
+    danioSecundario: real2 && real2.uid !== real1.uid ? danio2 : undefined,
+    esMuerte: huboMuerte,
+  };
+
+  const natAtq = NATURALEZA_LIDER[atacanteJugador.lider];
+  const natDef = NATURALEZA_LIDER[defensor.lider];
+  const nomCamp = camp.nombrePropio ?? nombreCarta('campeon', natAtq);
+  const nom1 = real1.nombrePropio ?? nombreCarta(real1.id, natDef);
+  const nom2 = real2 && real2.uid !== real1.uid ? real2.nombrePropio ?? nombreCarta(real2.id, natDef) : null;
+
+  emitirVisual(estado, {
+    tipo: 'habilidad',
+    titulo: 'Estocada Perforante',
+    etiquetaValor: nom2 ? '3 + 2 daño' : '3 daño',
+    cartaOrigen: 'campeon',
+    cartaDestino: real1.id,
+    esPositivo: false,
+    esRival: atacanteJugador.indice === 1,
+  });
+  registrar(
+    estado,
+    `${atacanteJugador.nombre}: ${nomCamp} desata Estocada Perforante en ${nombreCarril(carril)} (${danio1} a ${nom1}${nom2 ? ` y ${danio2} a ${nom2}` : ''}).`
+  );
+  return true;
+}
+
+/** Indica si un Guardián trascendido puede usar Atraer sobre una unidad enemiga que aún no atacó esta ronda. */
+export function puedeAtraerGuardian(
+  estado: EstadoPartida,
+  jugador: EstadoJugador,
+  uidGuardian: string
+): boolean {
+  if (estado.subfase !== 'JUGANDO' || jugador.horas < REGLAS.costeHabilidad) return false;
+  const guardian = jugador.soldados.find((s) => s.uid === uidGuardian && s.id === 'guardian');
+  if (!guardian || !guardian.trascendida || guardian.turnosDormido > 0 || guardian.atacoEstaRonda) {
+    return false;
+  }
+  const rival = rivalDe(estado, jugador);
+  return rival.soldados.some((s) => !s.atacoEstaRonda && s.turnosDormido === 0);
+}
+
+/** Habilidad de Guardián trascendido (1h): obliga a una unidad enemiga a gastar su ataque en él ahora mismo. */
+export function ejecutarAtraerGuardian(
+  estado: EstadoPartida,
+  jugador: EstadoJugador,
+  uidGuardian: string,
+  uidEnemigo: string
+): boolean {
+  if (!puedeAtraerGuardian(estado, jugador, uidGuardian)) return false;
+  const guardian = jugador.soldados.find((s) => s.uid === uidGuardian && s.id === 'guardian');
+  const rival = rivalDe(estado, jugador);
+  const enemigo = rival.soldados.find(
+    (s) => s.uid === uidEnemigo && !s.atacoEstaRonda && s.turnosDormido === 0
+  );
+  if (!guardian || !enemigo) return false;
+
+  jugador.horas -= REGLAS.costeHabilidad;
+  guardian.atacoEstaRonda = true;
+
+  const danio = calcularDanioAUnidad(estado, rival, enemigo, guardian, jugador);
+  enemigo.atacoEstaRonda = true;
+  enemigo.bonusAtaque = 0;
+  enemigo.animacion = 'ataca';
+
+  herirUnidad(estado, jugador, guardian, danio);
+
+  estado.contadorUid += 1;
+  estado.ataqueDirecto = {
+    uid: estado.contadorUid,
+    atacanteId: enemigo.id,
+    atacanteUid: enemigo.uid,
+    defensorIndice: jugador.indice,
+    objetivoUid: guardian.uid,
+    esRival: rival.indice === 1,
+    danio,
+    esMuerte: guardian.pv <= 0,
+    esProyectil: esUnidadADistancia(enemigo.id),
+  };
+
+  const natDef = NATURALEZA_LIDER[jugador.lider];
+  const natRival = NATURALEZA_LIDER[rival.lider];
+  const nomE = enemigo.nombrePropio ?? nombreCarta(enemigo.id, natRival);
+  const nomG = guardian.nombrePropio ?? nombreCarta('guardian', natDef);
+
+  emitirVisual(estado, {
+    tipo: 'habilidad',
+    titulo: '¡Atraer!',
+    etiquetaValor: `${nomE} → ${nomG}`,
+    cartaOrigen: 'guardian',
+    cartaDestino: enemigo.id,
+    esPositivo: true,
+    esRival: jugador.indice === 1,
+  });
+  registrar(
+    estado,
+    `${jugador.nombre}: ${nomG} atrae a ${nomE}, obligándolo a gastar su ataque en él (${danio} de daño).`
+  );
+  return true;
 }

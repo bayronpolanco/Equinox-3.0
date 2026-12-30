@@ -52,13 +52,13 @@ export const ACCIONES_PUEBLO: DefinicionAccionPueblo[] = [
   {
     accion: 'entregar_torre',
     edificio: 'Campo de entrenamiento',
-    titulo: 'Entregar Torre',
-    descripcion: 'Añade una defensa menor Torre (2h, 3 PV) directamente a tu mano.',
+    titulo: 'Construir Torre',
+    descripcion: 'Levanta una Torre (3 PV) directamente en un carril de defensa vacío (si tienes menos de 3).',
   },
 ];
 
 export const DESCRIPCION_EDIFICIO: Record<NombreEdificio, string> = {
   'Taller del Enano': 'Repara defensas inutilizadas (mitad de PV) o recupera joyas gastadas.',
   Catedral: 'Cura por completo, revive con media vida o hace Trascender a un soldado.',
-  'Campo de entrenamiento': 'Recluta un soldado del mazo o entrega una defensa menor (Torre).',
+  'Campo de entrenamiento': 'Recluta un soldado del mazo o levanta una Torre en un carril vacío.',
 };

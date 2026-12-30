@@ -34,11 +34,13 @@ export type IdCarta =
   | 'brisol'
   | 'nyra'
   | 'lunet'
+  | 'cometa'
+  | 'eclipse'
   | 'aumento'
   | 'proteccion';
 
 /** Categoría funcional de una carta. */
-export type TipoCarta = 'soldado' | 'defensa' | 'especial' | 'hada' | 'tributo';
+export type TipoCarta = 'soldado' | 'defensa' | 'especial' | 'hada' | 'mitica' | 'tributo';
 
 /** Definición estática de una carta (reglas y estadísticas base). */
 export interface DefinicionCarta {
@@ -101,6 +103,10 @@ export interface UnidadEnMesa {
   armando?: boolean;
   /** Solo Catapulta: turnos del dueño restantes antes de quedar armada (4 PV, 3 daño). */
   turnosArmado?: number;
+  /** True si la unidad ya ha trascendido y evolucionado permanentemente. */
+  trascendida?: boolean;
+  /** Ataque adicional permanente obtenido al evolucionar por Trascender. */
+  bonusAtqPermanente?: number;
   /** Señales transitorias de animación UI. */
   animacion?: 'entra' | 'ataca' | 'golpe' | 'buff' | 'cubre' | null;
   ultimoDanio?: number;
@@ -223,6 +229,27 @@ export interface EstadoBatallaCielo {
   obstaculosRotos?: number;
 }
 
+/** Estado del draft pre-despliegue de defensas (A B B A A B). */
+export interface EstadoDraftDefensas {
+  /** Orden exacto de turnos: [A, B, B, A, A, B]. */
+  orden: [0 | 1, 0 | 1, 0 | 1, 0 | 1, 0 | 1, 0 | 1];
+  /** Paso actual (0..5; 6 = completado). */
+  paso: number;
+  /** Quién empieza (A): el desfavorecido en fase o ganador del dado. */
+  primero: 0 | 1;
+  /** Motivo por el cual A empieza. */
+  motivo: 'fase' | 'dado';
+  /** Reservas restantes de cada jugador (2 murallas y 3 torres al iniciar). */
+  reservas: [{ muralla: number; torre: number }, { muralla: number; torre: number }];
+  /** Si ambos tienen la misma naturaleza, estado del dado para decidir quién empieza. */
+  dado?: {
+    d0: number;
+    d1: number;
+    ganador: 0 | 1;
+    resuelto: boolean;
+  };
+}
+
 /** Estado raíz de la partida completa. */
 export interface EstadoPartida {
   jugadores: [EstadoJugador, EstadoJugador];
@@ -240,6 +267,7 @@ export interface EstadoPartida {
   paso: [boolean, boolean];
   /** Estado de la pantalla/fase especial en curso. */
   subfase:
+    | 'ELEGIR_DEFENSAS'
     | 'ELECCION_INICIAL'
     | 'ELEGIR_TALISMAN'
     | 'DESCARTE'
@@ -247,8 +275,12 @@ export interface EstadoPartida {
     | 'EQUINOCCIO'
     | 'BATALLA_CIELO'
     | 'FIN';
+  /** Configuración y progreso del draft de defensas antes de empezar a desplegar. */
+  draftDefensas?: EstadoDraftDefensas | null;
   /** Resultado del último empate/jugada de Equinoccio. */
   ultimoEquinoccio: string | null;
+  /** Las 2 cartas no bonus disponibles para elegir una extra al llegar el Equinoccio. */
+  opcionesEquinoccio?: IdCarta[];
   /** Batalla de líderes activa tras el Equinoccio. */
   batalla: EstadoBatallaCielo | null;
   /** Ganador de la partida (0, 1 o 'empate'). */
@@ -329,6 +361,7 @@ export type ModoInteraccion =
   | { tipo: 'DIVIDIR_GEMELOS'; uidAtacante: string; primerObjetivoUid?: string | null }
   | { tipo: 'LLUVIA_FLECHAS'; uidAtacante: string }
   | { tipo: 'ARIETE'; indiceMano: number }
+  | { tipo: 'CATAPULTA'; indiceMano: number }
   | { tipo: 'SOPOR'; indiceMano: number }
   | { tipo: 'TRASCENDER_CARTA'; indiceMano: number }
   | { tipo: 'TRIBUTO'; indiceMano: number }
@@ -347,6 +380,8 @@ export type ModoInteraccion =
   | { tipo: 'RESUCITAR'; uidResucitadora: string; elegidos: IdCarta[]; modo: 'uno' | 'dos' }
   | { tipo: 'CURAR_HADA'; uidHada: string }
   | { tipo: 'HADA_SOPOR'; uidHada: string; opcion: 'dormir_enemigo' | 'dormir_aliado' }
+  | { tipo: 'ESTOCADA_PERFORANTE'; uidAtacante: string; carril?: Carril; elegidos: string[] }
+  | { tipo: 'ATRAER'; uidGuardian: string }
   | { tipo: 'EDIFICIO'; accion: AccionPueblo };
 
 /** Preferencias visuales guardadas en localStorage. */

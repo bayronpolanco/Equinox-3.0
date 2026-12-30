@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Check, FastForward, Sun, Moon, Star, Sparkles } from 'lucide-react';
 import {
   CARTAS,
+  Carril,
   EstadoPartida,
   IdCarta,
   LISTA_CARTAS_MAZO,
@@ -22,6 +23,7 @@ import { CardView } from './CardView';
 import { TalismanCrest } from './TalismanCrest';
 import { GemSvg } from './TalismanJewelsHud';
 import { AstralTennisBattle, ResultadoBatallaAstral } from './AstralTennisBattle';
+import { DefenseDraftModal } from './DefenseDraftModal';
 
 const ALTAR_BACKDROP = '/src/assets/images/equinox_altar_backdrop_1798474009435.jpg';
 
@@ -62,10 +64,14 @@ interface GameModalsProps {
   resucitarModal: { uid: string; elegidos: IdCarta[] } | null;
   mostrarRepartoAnimado?: boolean;
   onTerminarReparto?: () => void;
+  onTirarDadoDefensas?: () => void;
+  onColocarDefensaDraft?: (tipo: 'muralla' | 'torre', carril: Carril) => void;
+  onContinuarTrasDraft?: () => void;
   onElegirInicial: (id: IdCarta) => void;
   onDescartar: (indice: number) => void;
   onElegirTalisman: (nombre: NombreTalisman) => void;
   onResolverEquinoccio: (signo: SignoEquinoccio) => void;
+  onElegirCartaEquinoccio?: (id: IdCarta) => void;
   onResolverPptCielo: (signo: SignoPpt) => void;
   onCartaCielo: (id: IdCarta) => void;
   onGolpeCielo: (objetivo: 'lider' | string) => void;
@@ -84,10 +90,14 @@ export const GameModals: React.FC<GameModalsProps> = ({
   resucitarModal,
   mostrarRepartoAnimado = false,
   onTerminarReparto,
+  onTirarDadoDefensas,
+  onColocarDefensaDraft,
+  onContinuarTrasDraft,
   onElegirInicial,
   onDescartar,
   onElegirTalisman,
   onResolverEquinoccio,
+  onElegirCartaEquinoccio,
   onCartaCielo,
   onFinalizarBatallaAstral,
   sonidoActivo = true,
@@ -125,6 +135,17 @@ export const GameModals: React.FC<GameModalsProps> = ({
       setVolteadas([]);
     }
   }, [estado.subfase, mostrarRepartoAnimado]);
+
+  if (estado.subfase === 'ELEGIR_DEFENSAS') {
+    return (
+      <DefenseDraftModal
+        estado={estado}
+        onTirarDado={() => onTirarDadoDefensas?.()}
+        onColocarDefensa={(tipo, carril) => onColocarDefensaDraft?.(tipo, carril)}
+        onContinuar={() => onContinuarTrasDraft?.()}
+      />
+    );
+  }
 
   if (estado.subfase === 'ELECCION_INICIAL' && mostrarRepartoAnimado) {
     const nat = NATURALEZA_LIDER[humano.lider];
@@ -188,44 +209,69 @@ export const GameModals: React.FC<GameModalsProps> = ({
           aria-hidden="true"
         />
         <div
-          className={`relative z-10 w-full max-w-[960px] h-[calc(100dvh-16px)] max-h-[590px] flex flex-col justify-between overflow-hidden rounded-2xl border-2 px-3 py-3 sm:px-5 sm:py-4 text-center shadow-[0_14px_40px_rgba(0,0,0,0.72)] ${
+          className={`relative z-10 w-full max-w-[1040px] h-[calc(100dvh-16px)] max-h-[680px] flex flex-col justify-between overflow-hidden rounded-2xl border-2 px-3 py-3 sm:px-5 sm:py-4 text-center shadow-[0_14px_40px_rgba(0,0,0,0.72)] ${
             esSolar
               ? 'border-[#f5c763]/70 bg-[#18110b]/94 text-[#fff6df]'
               : 'border-[#8ec2ff]/70 bg-[#0b1328]/94 text-[#eef5ff]'
           }`}
         >
-          <div className="shrink-0">
+          <div className="shrink-0 flex flex-col items-center">
             <p className="text-[10.5px] font-semibold tracking-[0.16em] uppercase opacity-80 inline-flex items-center gap-1.5">
               <Sparkles className="w-3.5 h-3.5" />
               Baraja del Destino · {humano.lider}
             </p>
             <h2
-              className="mt-0.5 font-display text-xl sm:text-3xl font-bold tracking-wide leading-tight"
+              className="mt-0.5 font-display text-lg sm:text-2xl font-bold tracking-wide leading-tight"
               style={{ textWrap: 'balance' }}
             >
               {repartoCompleto
                 ? '¡Tu mano inicial está lista!'
-                : `Saca ${total - pickOrden.length} ${total - pickOrden.length === 1 ? 'carta' : 'cartas'} de la baraja`}
+                : `Saca ${total - pickOrden.length} ${total - pickOrden.length === 1 ? 'carta' : 'cartas'} de la baraja (${pickOrden.length}/${total})`}
             </h2>
-            <p className="mt-0.5 text-[11.5px] sm:text-[12.5px] opacity-80">
-              {repartoCompleto
-                ? 'El azar habló. Ahora podrás elegir 1 carta extra de tu mazo.'
-                : `Toca las cartas boca abajo para revelarlas (${pickOrden.length}/${total}).`}
-            </p>
+
+            {/* Última carta recibida destacada arriba */}
+            {pickOrden.length > 0 && (
+              <div
+                className={`mt-2 inline-flex items-center gap-3 rounded-xl border px-3 py-1.5 shadow-lg eq-anim-enter ${
+                  esSolar
+                    ? 'border-[#f5c763]/70 bg-[#2d1c0c]/90'
+                    : 'border-[#93c5fd]/70 bg-[#102145]/90'
+                }`}
+              >
+                <div className="scale-[0.72] -my-5 -mx-3 pointer-events-none shrink-0">
+                  <CardView
+                    id={humano.mano[pickOrden.length - 1]}
+                    naturalezaLider={nat}
+                    variante="modal"
+                  />
+                </div>
+                <div className="text-left max-w-[240px]">
+                  <p className="text-[10px] font-bold uppercase tracking-[0.14em] text-[#fde047]">
+                    Última carta recibida (#{pickOrden.length})
+                  </p>
+                  <p className="font-display text-sm sm:text-base font-bold leading-tight truncate">
+                    {nombreCarta(humano.mano[pickOrden.length - 1], nat)}
+                  </p>
+                  <p className="text-[10.5px] opacity-85 line-clamp-2 leading-snug mt-0.5">
+                    {CARTAS[humano.mano[pickOrden.length - 1]].descripcion}
+                  </p>
+                </div>
+              </div>
+            )}
           </div>
 
-          {/* Baraja abierta en abanico fluido sin barras de desplazamiento */}
-          <div className="flex-1 min-h-0 flex items-center justify-center overflow-hidden px-1 sm:px-4">
-            <div className="relative w-full max-w-[820px] h-[168px] sm:h-[212px] flex items-end justify-center overflow-visible">
+          {/* Baraja abierta en abanico fluido con cartas más grandes */}
+          <div className="flex-1 min-h-0 flex items-center justify-center overflow-hidden px-1 sm:px-3">
+            <div className="relative w-full max-w-[940px] h-[220px] sm:h-[268px] flex items-end justify-center overflow-visible">
               {Array.from({ length: cantidadAbanico }).map((_, slotIdx) => {
                 const pickIndex = pickOrden.indexOf(slotIdx);
                 const estaElegida = pickIndex >= 0;
                 const cartaId = estaElegida ? humano.mano[pickIndex] : null;
                 const rel = slotIdx - centro;
-                const rotDeg = rel * 3.1;
-                const arcY = Math.abs(rel) * Math.abs(rel) * 1.15;
+                const rotDeg = rel * 2.8;
+                const arcY = Math.abs(rel) * Math.abs(rel) * 1.05;
                 const pctLeft =
-                  cantidadAbanico <= 1 ? 50 : 6 + (slotIdx / (cantidadAbanico - 1)) * 88;
+                  cantidadAbanico <= 1 ? 50 : 7 + (slotIdx / (cantidadAbanico - 1)) * 86;
                 const deshabilitada = !estaElegida && repartoCompleto;
 
                 return (
@@ -241,13 +287,13 @@ export const GameModals: React.FC<GameModalsProps> = ({
                     }
                     style={{
                       left: `${pctLeft}%`,
-                      bottom: '10px',
+                      bottom: '12px',
                       transform: estaElegida
-                        ? `translate(-50%, -26px) rotate(${rotDeg * 0.2}deg) scale(1.06)`
+                        ? `translate(-50%, -32px) rotate(${rotDeg * 0.16}deg) scale(1.08)`
                         : `translate(-50%, ${arcY}px) rotate(${rotDeg}deg)`,
                       zIndex: estaElegida ? 30 + pickIndex : 10 + slotIdx,
                     }}
-                    className={`eq-flip-card absolute w-[clamp(56px,9.6vw,106px)] h-[clamp(84px,14vw,154px)] transition-transform duration-300 ease-out rounded-xl focus:outline-none focus-visible:ring-2 focus-visible:ring-[#f5c763] ${
+                    className={`eq-flip-card absolute w-[clamp(74px,13vw,138px)] h-[clamp(112px,19.5vw,202px)] transition-transform duration-300 ease-out rounded-xl focus:outline-none focus-visible:ring-2 focus-visible:ring-[#f5c763] ${
                       estaElegida
                         ? 'is-flipped cursor-default'
                         : deshabilitada
@@ -257,34 +303,34 @@ export const GameModals: React.FC<GameModalsProps> = ({
                   >
                     <div className="eq-flip-inner">
                       <div
-                        className={`eq-flip-face eq-flip-back rounded-lg sm:rounded-xl border-2 p-1 shadow-[0_10px_22px_rgba(0,0,0,0.68)] flex flex-col items-center justify-center gap-1 ${
+                        className={`eq-flip-face eq-flip-back rounded-lg sm:rounded-xl border-2 p-1.5 shadow-[0_10px_22px_rgba(0,0,0,0.68)] flex flex-col items-center justify-center gap-1 ${
                           esSolar
                             ? 'border-[#f5c763] bg-[radial-gradient(circle_at_50%_38%,#9c5414_0%,#3a1b08_68%,#1d0d04_100%)] text-[#ffe59e]'
                             : 'border-[#93c5fd] bg-[radial-gradient(circle_at_50%_38%,#2856ad_0%,#0f214a_68%,#070e24_100%)] text-[#dbeafe]'
                         }`}
                       >
                         <div
-                          className={`w-full h-full rounded-md sm:rounded-lg border border-dashed flex flex-col items-center justify-center gap-1 ${
+                          className={`w-full h-full rounded-md sm:rounded-lg border border-dashed flex flex-col items-center justify-center gap-1.5 ${
                             esSolar ? 'border-[#fde68a]/60' : 'border-[#bfdbfe]/60'
                           }`}
                         >
                           <div
-                            className={`w-7 h-7 sm:w-9 sm:h-9 rounded-full border-2 flex items-center justify-center ${
+                            className={`w-9 h-9 sm:w-11 sm:h-11 rounded-full border-2 flex items-center justify-center ${
                               esSolar
                                 ? 'border-[#ffd166]/85 bg-[#f59e0b]/20'
                                 : 'border-[#93c5fd]/85 bg-[#3b82f6]/20'
                             }`}
                           >
-                            {esSolar ? <Sun className="w-3.5 h-3.5 sm:w-4 sm:h-4" /> : <Moon className="w-3.5 h-3.5 sm:w-4 sm:h-4" />}
+                            {esSolar ? <Sun className="w-4 h-4 sm:w-5 sm:h-5" /> : <Moon className="w-4 h-4 sm:w-5 sm:h-5" />}
                           </div>
-                          <span className="hidden sm:inline font-display text-[8px] font-bold tracking-[0.14em] uppercase opacity-90">
+                          <span className="hidden sm:inline font-display text-[9px] font-bold tracking-[0.16em] uppercase opacity-90">
                             EQUINOX
                           </span>
                         </div>
                       </div>
                       <div className="eq-flip-face eq-flip-front rounded-lg sm:rounded-xl ring-2 ring-[#f5c763] shadow-[0_14px_30px_rgba(0,0,0,0.65)] flex items-center justify-center overflow-hidden bg-[#0c1428]">
                         {cartaId && (
-                          <div className="scale-[0.52] sm:scale-[0.76] origin-center pointer-events-none">
+                          <div className="scale-[0.68] sm:scale-[0.96] origin-center pointer-events-none">
                             <CardView id={cartaId} naturalezaLider={nat} variante="modal" />
                           </div>
                         )}
@@ -613,6 +659,50 @@ export const GameModals: React.FC<GameModalsProps> = ({
   }
 
   if (estado.subfase === 'EQUINOCCIO') {
+    const nat = NATURALEZA_LIDER[humano.lider];
+    const opciones =
+      estado.opcionesEquinoccio && estado.opcionesEquinoccio.length > 0
+        ? estado.opcionesEquinoccio
+        : LISTA_CARTAS_MAZO.filter((id) => {
+            const c = CARTAS[id];
+            return c.tipo !== 'tributo' && (!c.raza || c.raza === nat);
+          }).slice(0, 2);
+
+    if (onElegirCartaEquinoccio) {
+      return (
+        <ModalContainer
+          titulo="Equinoccio · Carta Extra"
+          subtitulo="Elige 1 de estas 2 cartas para añadir a tu mano (sin cartas de bonificación) y entrar directamente a la Batalla Astral."
+          ancho="lg"
+        >
+          <div className="flex flex-wrap items-stretch justify-center gap-6 py-2">
+            {opciones.map((id) => (
+              <div key={id} className="flex flex-col items-center gap-3 max-w-[240px]">
+                <div className="scale-[1.12] origin-center my-2">
+                  <CardView
+                    id={id}
+                    naturalezaLider={nat}
+                    variante="modal"
+                    onClick={() => onElegirCartaEquinoccio(id)}
+                  />
+                </div>
+                <p className="text-[11.5px] text-[var(--eq-text-muted)] leading-snug text-center">
+                  {CARTAS[id].descripcion}
+                </p>
+                <button
+                  type="button"
+                  onClick={() => onElegirCartaEquinoccio(id)}
+                  className="px-5 py-2 rounded-xl bg-[var(--eq-accent)] hover:bg-[var(--eq-accent-hover)] text-[var(--eq-accent-ink)] font-display font-bold text-[13px] shadow-lg cursor-pointer whitespace-nowrap"
+                >
+                  Elegir {nombreCarta(id, nat)}
+                </button>
+              </div>
+            ))}
+          </div>
+        </ModalContainer>
+      );
+    }
+
     const iconoSigno = (signo: SignoEquinoccio) => {
       if (signo === 'Sol') return <Sun className="w-6 h-6" />;
       if (signo === 'Luna') return <Moon className="w-6 h-6" />;
@@ -621,10 +711,7 @@ export const GameModals: React.FC<GameModalsProps> = ({
     return (
       <ModalContainer
         titulo="Equinoccio"
-        subtitulo={
-          estado.ultimoEquinoccio ??
-          'Sol vence a Estrella, Estrella a Luna y Luna a Sol. Quien gana recibe sus cartas y golpea primero.'
-        }
+        subtitulo={estado.ultimoEquinoccio ?? 'Elige tu signo.'}
       >
         <div className="grid grid-cols-3 gap-3">
           {SIGNOS_EQUINOCCIO.map((signo) => (

@@ -26,6 +26,7 @@ interface DeckBuilderModalProps {
 
 function claseMarco(id: IdCarta): string {
   const def = CARTAS[id];
+  if (def.tipo === 'mitica') return 'eq-card-cat-mitica';
   if (id === 'campeon') return 'eq-card-cat-campeon';
   if (id === 'lancero' || id === 'guardian') return 'eq-card-cat-comun';
   if (def.tipo === 'defensa') return 'eq-card-cat-defensa';
@@ -66,14 +67,17 @@ export const DeckBuilderModal: React.FC<DeckBuilderModalProps> = ({
     }
     if (tipo === 'ofensivo') {
       const next: Record<IdCarta, number> = { ...base };
-      next.muralla = 1;
-      next.torre = 1;
       next.campeon = 6;
       next.ariete = 3;
-      next.lancero = 8;
-      next.guardian = 5;
+      next.catapulta = 2;
+      next.lancero = 7;
+      next.guardian = 3;
       next.orin = 1;
       next.resucitadora = 1;
+      next.intercambio = 1;
+      next.despojo = 1;
+      next.sopor = 0;
+      next.trascender_carta = 0;
       hadas.forEach((h) => {
         next[h] = 2;
       });
@@ -81,14 +85,17 @@ export const DeckBuilderModal: React.FC<DeckBuilderModalProps> = ({
       return;
     }
     const next: Record<IdCarta, number> = { ...base };
-    next.muralla = 1;
-    next.torre = 1;
-    next.lancero = 7;
-    next.guardian = 4;
-    next.campeon = 4;
-    next.ariete = 3;
+    next.lancero = 6;
+    next.guardian = 3;
+    next.campeon = 3;
+    next.ariete = 2;
+    next.catapulta = 2;
     next.orin = 1;
     next.resucitadora = 1;
+    next.intercambio = 1;
+    next.despojo = 1;
+    next.sopor = 1;
+    next.trascender_carta = 0;
     hadas.forEach((h) => {
       next[h] = 4;
     });
@@ -180,7 +187,13 @@ export const DeckBuilderModal: React.FC<DeckBuilderModalProps> = ({
                         {def.coste}
                       </span>
                       <span className="absolute bottom-1 right-1 px-1.5 py-0.5 rounded bg-black/75 text-[10px] font-bold text-[#f4d88c] tabular-nums">
-                        {def.ataque !== undefined ? `${def.ataque}/${def.pv}` : def.tipo === 'defensa' ? `${def.pv} PV` : 'Especial'}
+                        {def.ataque !== undefined
+                          ? `${def.ataque}/${def.pv}`
+                          : def.tipo === 'defensa'
+                            ? `${def.pv} PV`
+                            : def.tipo === 'mitica'
+                              ? 'Mítica'
+                              : 'Especial'}
                       </span>
                     </div>
                     <div className="mt-1.5 font-display text-[12.5px] font-bold truncate">

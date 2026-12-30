@@ -13,6 +13,7 @@ import {
   LayoutGrid,
   SlidersHorizontal,
   ScrollText,
+  Sparkles,
 } from 'lucide-react';
 import {
   AccionPueblo,
@@ -23,6 +24,7 @@ import {
   EstadoPartida,
   EstadisticasLocales,
   EstiloVisual,
+  FaseInicialOpcion,
   IdCarta,
   ModoInteraccion,
   NATURALEZA_LIDER,
@@ -45,17 +47,23 @@ import {
   cubrirUnidadAliada,
   cupoLibreEnCarril,
   dejarDeCubrir,
+  avanzarTrasDraftDefensas,
+  colocarDefensaDraft,
   desbloquearAudio,
   descartarCarta,
   detenerMusicaFondo,
   ejecutarAtaque,
   ejecutarAtaqueDivididoGemelos,
+  ejecutarAtraerGuardian,
+  ejecutarEstocadaPerforante,
   ejecutarLluviaFlechasGemelos,
+  ejecutarTurnoDraftIA,
   ejecutarTurnoIA,
+  elegirCartaEquinoccio,
   elegirTalisman,
   esDia,
-  esUnidadADistancia,
   esVoladora,
+  estadisticasLiderActual,
   finalizarBatallaAstralRealTime,
   fusionarArqueroDesdeMano,
   golpearEnCielo,
@@ -76,6 +84,7 @@ import {
   obtenerResucitadoraDisponible,
   pasarRonda,
   puedeAtacar,
+  puedeAtraerGuardian,
   puedeCampeonInvocarHada,
   puedeCurarConHada,
   puedeFusionarArqueroDesdeMano,
@@ -84,19 +93,23 @@ import {
   puedeCubrir,
   puedeUnirArqueros,
   puedeUsarEspecial,
+  puedeUsarEstocadaPerforante,
   puedeUsarHada,
   puedeUsarHadaSopor,
   reproducirSonido,
   resolverEquinoccio,
+  vidaAstroBatalla,
   resolverPptBatallaCielo,
   sacrificarUnidad,
   soldadosEnDescarte,
   actualizarModoMusicaEpica,
   actualizarTemaMusica,
   unirArquerosGemelos,
+  tirarDadoDefensas,
   tomarCartaDelMazo,
   usarAriete,
   usarCartaEnBatallaCielo,
+  usarCatapulta,
   usarCurarHada,
   usarDespojo,
   usarEdificioPueblo,
@@ -107,6 +120,7 @@ import {
   usarIntercambio,
   usarJoyaActiva,
   usarMartilloOrin,
+  usarMitica,
   usarSopor,
   usarTrascenderCarta,
   usarTributoEnUnidad,
@@ -226,6 +240,7 @@ export default function App() {
 
   const subfaseActual = estado?.subfase ?? null;
   const modalPantallaCompleta =
+    subfaseActual === 'ELEGIR_DEFENSAS' ||
     subfaseActual === 'ELECCION_INICIAL' ||
     subfaseActual === 'ELEGIR_TALISMAN' ||
     subfaseActual === 'BATALLA_CIELO';
@@ -236,7 +251,11 @@ export default function App() {
       setArena3DMontada(false);
       return;
     }
-    if (subfaseActual !== 'ELECCION_INICIAL' && subfaseActual !== 'ELEGIR_TALISMAN') {
+    if (
+      subfaseActual !== 'ELEGIR_DEFENSAS' &&
+      subfaseActual !== 'ELECCION_INICIAL' &&
+      subfaseActual !== 'ELEGIR_TALISMAN'
+    ) {
       setArena3DMontada(true);
     }
   }, [subfaseActual]);
@@ -441,6 +460,36 @@ export default function App() {
     }));
   }, [estado, prefs.sonidoActivo]);
 
+  // Turno automático de la IA durante el draft de defensas (orden A B B A A B).
+  useEffect(() => {
+    const draft = estado?.draftDefensas;
+    if (
+      !estado ||
+      estado.subfase !== 'ELEGIR_DEFENSAS' ||
+      !draft ||
+      (draft.dado && !draft.dado.resuelto) ||
+      draft.paso >= draft.orden.length ||
+      draft.orden[draft.paso] !== 1
+    ) {
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setEstado((prev) => {
+        if (!prev || prev.subfase !== 'ELEGIR_DEFENSAS') return prev;
+        const next = clonarPartida(prev);
+        if (!ejecutarTurnoDraftIA(next)) return prev;
+        reproducirSonido('invocar', prefs.sonidoActivo);
+        return next;
+      });
+    }, 640);
+    return () => window.clearTimeout(timer);
+  }, [
+    estado?.subfase,
+    estado?.draftDefensas?.paso,
+    estado?.draftDefensas?.dado?.resuelto,
+    prefs.sonidoActivo,
+  ]);
+
   // Turno automático de la IA en tierra con breve pausa para legibilidad.
   useEffect(() => {
     if (!estado || estado.subfase !== 'JUGANDO' || estado.activo !== 1) return;
@@ -501,7 +550,8 @@ export default function App() {
 
   const iniciarNuevaPartida = (
     liderElegido: NombreLider = prefs.liderFavorito,
-    mazoPersonalizado?: IdCarta[]
+    mazoPersonalizado?: IdCarta[],
+    faseInicial: FaseInicialOpcion = 'aleatorio'
   ) => {
     limpiarTimer();
     finRegistradoRef.current = false;
@@ -521,7 +571,46 @@ export default function App() {
     setRepartoVisto(false);
     setResucitarModal(null);
     setIntercambioModal(null);
-    setEstado(crearNuevaPartida(liderElegido, mazoPersonalizado));
+    setEstado(crearNuevaPartida(liderElegido, mazoPersonalizado, faseInicial));
+  };
+
+  const iniciarBatallaAstralPrueba = (desdePartidaActual = false) => {
+    limpiarTimer();
+    const abrirEnEstado = (base: EstadoPartida): EstadoPartida => {
+      const next = clonarPartida(base);
+      const { pv } = estadisticasLiderActual(next);
+      next.subfase = 'BATALLA_CIELO';
+      next.batalla = {
+        turno: 0,
+        pvLideres: [pv, pv],
+        ultimoGolpe: '¡Modo de prueba de Batalla Astral!',
+        turnosTranscurridos: 0,
+        esperandoPpt: false,
+        ultimoPpt: null,
+        ultimoEvento: null,
+        vidaAstroMax: vidaAstroBatalla(next),
+        golpesAstro: [0, 0],
+        obstaculosRotos: 0,
+      };
+      for (const j of next.jugadores) {
+        j.bonosUsadosRonda = 0;
+        j.bonusLider = 0;
+        j.escudoLider = 0;
+      }
+      return next;
+    };
+
+    setRepartoVisto(true);
+    setModo({ tipo: 'NINGUNO' });
+    setInspeccionUnidad(null);
+    setInspeccionCarta(null);
+    setInspeccionTalisman(null);
+    if (desdePartidaActual && estado) {
+      setEstado(abrirEnEstado(estado));
+    } else {
+      const nueva = crearNuevaPartida(prefs.liderFavorito, undefined, 'aleatorio');
+      setEstado(abrirEnEstado(nueva));
+    }
   };
 
   const actualizarPartida = (
@@ -550,7 +639,10 @@ export default function App() {
           estadisticas={stats}
           onCambiarLider={(liderFavorito) => setPrefs((p) => ({ ...p, liderFavorito }))}
           onCambiarEstilo={(estilo: EstiloVisual) => setPrefs((p) => ({ ...p, estilo }))}
-          onIniciar={(mazo) => iniciarNuevaPartida(prefs.liderFavorito, mazo)}
+          onIniciar={(mazo, faseInicial) =>
+            iniciarNuevaPartida(prefs.liderFavorito, mazo, faseInicial)
+          }
+          onTestBatallaAstral={() => iniciarBatallaAstralPrueba(false)}
           onAbrirReglas={() => setReglasAbiertas(true)}
         />
         <RulesModal abierto={reglasAbiertas} onCerrar={() => setReglasAbiertas(false)} />
@@ -575,12 +667,7 @@ export default function App() {
     if (estado.subfase !== 'JUGANDO') return estado.registro[0] ?? '';
     if (estado.activo === 1) return 'Turno del rival...';
     if (modo.tipo === 'ATACAR') {
-      const atq =
-        humano.soldados.find((s) => s.uid === modo.uidAtacante) ??
-        humano.defensas.find((d) => d.uid === modo.uidAtacante && d.id === 'catapulta');
-      if (atq?.id === 'catapulta') {
-        return 'Catapulta armada (3 daño): elige una defensa rival o el castillo enemigo.';
-      }
+      const atq = humano.soldados.find((s) => s.uid === modo.uidAtacante);
       if (atq && puedeAtacarObjetivoPorCarril(atq, rival, null)) {
         return `Carril ${nombreCarril(atq.carril)} despejado: ataca a un enemigo en alcance o directamente al castillo rival.`;
       }
@@ -601,6 +688,14 @@ export default function App() {
     }
     if (modo.tipo === 'LLUVIA_FLECHAS') {
       return 'Lluvia de flechas: elige el carril enemigo para infligir 2 de daño a todas sus unidades y defensas.';
+    }
+    if (modo.tipo === 'ESTOCADA_PERFORANTE') {
+      return modo.elegidos.length === 0
+        ? 'Estocada perforante (3+2): elige el 1º objetivo enemigo (recibe 3 de daño).'
+        : 'Estocada perforante (3+2): elige el 2º enemigo en el mismo carril (recibe 2 de daño).';
+    }
+    if (modo.tipo === 'ATRAER') {
+      return 'Atraer: elige un soldado enemigo despierto para obligarlo a atacar a este Guardián.';
     }
     if (modo.tipo === 'DESPLEGAR') {
       const nat = NATURALEZA_LIDER[humano.lider];
@@ -631,6 +726,9 @@ export default function App() {
     }
     if (modo.tipo === 'ARIETE') {
       return 'Ariete: elige la defensa rival (3 daño si está activa, o destruye si tiene 0 PV).';
+    }
+    if (modo.tipo === 'CATAPULTA') {
+      return 'Catapulta (hechizo): elige una defensa rival operativa para infligir 3 de daño directo.';
     }
     if (modo.tipo === 'SOPOR') {
       return 'Canto de Sopor: toca un soldado rival despierto para dormirlo 2 rondas.';
@@ -664,7 +762,7 @@ export default function App() {
       humano.mano.some((id) =>
         CARTAS[id].tipo === 'hada'
           ? puedeUsarHada(estado, humano, id)
-          : CARTAS[id].tipo === 'especial'
+          : CARTAS[id].tipo === 'especial' || CARTAS[id].tipo === 'mitica'
             ? puedeUsarEspecial(estado, humano, id)
             : CARTAS[id].tipo !== 'tributo' &&
               CARTAS[id].coste <= humano.horas
@@ -677,9 +775,7 @@ export default function App() {
   // Atacante actual para el botón directo "Atacar pueblo rival"
   const atacanteSeleccionado =
     modo.tipo === 'ATACAR'
-      ? humano.soldados.find((s) => s.uid === modo.uidAtacante) ??
-        humano.defensas.find((d) => d.uid === modo.uidAtacante && d.id === 'catapulta') ??
-        null
+      ? humano.soldados.find((s) => s.uid === modo.uidAtacante) ?? null
       : null;
   const puedeAtacarPueblo = Boolean(
     atacanteSeleccionado &&
@@ -857,6 +953,20 @@ export default function App() {
       }
       return;
     }
+    if (idCarta === 'catapulta') {
+      const activas = rival.defensas.filter((d) => d.pv > 0);
+      if (activas.length > 1) {
+        reproducirSonido('seleccionar', prefs.sonidoActivo);
+        setModo({ tipo: 'CATAPULTA', indiceMano });
+      } else {
+        setModo({ tipo: 'NINGUNO' });
+        actualizarPartida((next) => usarCatapulta(next, next.jugadores[0], indiceMano), {
+          avanzar: true,
+          sonido: 'ataque',
+        });
+      }
+      return;
+    }
     if (idCarta === 'despojo') {
       setModo({ tipo: 'NINGUNO' });
       actualizarPartida((next) => usarDespojo(next, next.jugadores[0], indiceMano), {
@@ -881,6 +991,14 @@ export default function App() {
           ? { tipo: 'NINGUNO' }
           : { tipo: 'TRASCENDER_CARTA', indiceMano }
       );
+      return;
+    }
+    if (idCarta === 'cometa' || idCarta === 'eclipse') {
+      setModo({ tipo: 'NINGUNO' });
+      actualizarPartida((next) => usarMitica(next, next.jugadores[0], indiceMano), {
+        avanzar: true,
+        sonido: 'talisman',
+      });
       return;
     }
     if (idCarta === 'intercambio') {
@@ -1072,6 +1190,23 @@ export default function App() {
       return;
     }
 
+    // 0c-bis. Catapulta (hechizo) contra defensa rival operativa
+    if (modo.tipo === 'CATAPULTA' && jugadorIndice === 1 && esDefensa) {
+      const def = rival.defensas.find((d) => d.uid === uid && d.pv > 0);
+      if (!def) {
+        mostrarAviso('La Catapulta solo puede dañar defensas rivales operativas.');
+        return;
+      }
+      const idxCat = modo.indiceMano;
+      actualizarPartida(
+        (next) => usarCatapulta(next, next.jugadores[0], idxCat, uid),
+        { avanzar: true, sonido: 'ataque' }
+      );
+      setInspeccionUnidad(null);
+      setModo({ tipo: 'NINGUNO' });
+      return;
+    }
+
     // 0c2. Canto de Sopor (dormir enemigo 2 rondas)
     if (modo.tipo === 'SOPOR' && jugadorIndice === 1 && !esDefensa) {
       const idxSopor = modo.indiceMano;
@@ -1098,6 +1233,11 @@ export default function App() {
 
     // 0d. Ataque dividido 3+3 de Arqueros gemelos
     if (modo.tipo === 'DIVIDIR_GEMELOS' && jugadorIndice === 1) {
+      const objGem = rival.soldados.find((s) => s.uid === uid);
+      if (objGem && esVoladora(objGem.id)) {
+        mostrarAviso('Solo las hadas pueden dañar a otras hadas (son demasiado rápidas para los humanos).');
+        return;
+      }
       if (modo.primerObjetivoUid === undefined) {
         reproducirSonido('seleccionar', prefs.sonidoActivo);
         setModo({ ...modo, primerObjetivoUid: uid });
@@ -1113,6 +1253,71 @@ export default function App() {
       actualizarPartida(
         (next) => ejecutarAtaqueDivididoGemelos(next, next.jugadores[0], uidAtacante, primero, uid),
         { avanzar: true, sonido: 'ataque' }
+      );
+      setInspeccionUnidad(null);
+      setModo({ tipo: 'NINGUNO' });
+      return;
+    }
+
+    // 0e. Estocada perforante 3+2 del Campeón trascendido
+    if (modo.tipo === 'ESTOCADA_PERFORANTE' && jugadorIndice === 1 && !esDefensa) {
+      const obj = rival.soldados.find((s) => s.uid === uid);
+      if (!obj) return;
+      if (esVoladora(obj.id)) {
+        mostrarAviso('Solo las hadas pueden dañar a otras hadas (son demasiado rápidas para los humanos).');
+        return;
+      }
+      if (modo.elegidos.length === 0) {
+        const otrosEnCarril = rival.soldados.filter(
+          (s) => s.carril === obj.carril && s.uid !== obj.uid && !esVoladora(s.id)
+        );
+        if (otrosEnCarril.length === 0) {
+          const uidAtacante = modo.uidAtacante;
+          actualizarPartida(
+            (next) =>
+              ejecutarEstocadaPerforante(next, next.jugadores[0], uidAtacante, uid, null),
+            { avanzar: true, sonido: 'ataque' }
+          );
+          setInspeccionUnidad(null);
+          setModo({ tipo: 'NINGUNO' });
+          return;
+        }
+        reproducirSonido('seleccionar', prefs.sonidoActivo);
+        setModo({ ...modo, elegidos: [uid], carril: obj.carril });
+        return;
+      }
+      if (modo.elegidos[0] === uid) {
+        reproducirSonido('seleccionar', prefs.sonidoActivo);
+        setModo({ ...modo, elegidos: [], carril: undefined });
+        return;
+      }
+      if (modo.carril !== undefined && obj.carril !== modo.carril) {
+        mostrarAviso('El 2º objetivo debe estar en el mismo carril.');
+        return;
+      }
+      const primero = modo.elegidos[0];
+      const uidAtacante = modo.uidAtacante;
+      actualizarPartida(
+        (next) =>
+          ejecutarEstocadaPerforante(next, next.jugadores[0], uidAtacante, primero, uid),
+        { avanzar: true, sonido: 'ataque' }
+      );
+      setInspeccionUnidad(null);
+      setModo({ tipo: 'NINGUNO' });
+      return;
+    }
+
+    // 0f. Atraer del Guardián trascendido
+    if (modo.tipo === 'ATRAER' && jugadorIndice === 1 && !esDefensa) {
+      const obj = rival.soldados.find((s) => s.uid === uid);
+      if (!obj || obj.turnosDormido > 0 || obj.atacoEstaRonda) {
+        mostrarAviso('Elige un soldado rival despierto que pueda atacar.');
+        return;
+      }
+      const uidGuardian = modo.uidGuardian;
+      actualizarPartida(
+        (next) => ejecutarAtraerGuardian(next, next.jugadores[0], uidGuardian, uid),
+        { avanzar: true, sonido: 'escudo' }
       );
       setInspeccionUnidad(null);
       setModo({ tipo: 'NINGUNO' });
@@ -1201,21 +1406,11 @@ export default function App() {
 
     // 6. Ejecutar ataque sobre unidad rival (con explicación clara si no se puede)
     if (modo.tipo === 'ATACAR' && jugadorIndice === 1) {
-      const atq =
-        humano.soldados.find((s) => s.uid === modo.uidAtacante) ??
-        humano.defensas.find((d) => d.uid === modo.uidAtacante && d.id === 'catapulta');
+      const atq = humano.soldados.find((s) => s.uid === modo.uidAtacante);
       const obj =
         rival.soldados.find((s) => s.uid === uid) ??
         rival.defensas.find((d) => d.uid === uid && d.pv > 0);
       if (!atq) return;
-      if (atq.id === 'catapulta' && atq.armando) {
-        mostrarAviso('La Catapulta aún se está armando. Estará lista el próximo turno.');
-        return;
-      }
-      if (atq.id === 'catapulta' && !esDefensa) {
-        mostrarAviso('La Catapulta solo puede atacar defensas rivales o el castillo.');
-        return;
-      }
       if (atq.turnosDormido > 0) {
         mostrarAviso('Esta unidad está dormida y no puede atacar.');
         return;
@@ -1232,8 +1427,8 @@ export default function App() {
         mostrarAviso(`No tienes suficientes horas (requiere ${REGLAS.costeAtacar}h).`);
         return;
       }
-      if (obj && esVoladora(obj.id) && !esUnidadADistancia(atq.id)) {
-        mostrarAviso('No puedes dañar unidades voladoras con ataques cuerpo a cuerpo. Usa arqueros u hadas.');
+      if (obj && esVoladora(obj.id) && !esVoladora(atq.id)) {
+        mostrarAviso('Solo las hadas pueden dañar a otras hadas (son demasiado rápidas para los humanos).');
         return;
       }
       if (obj && !puedeAtacarObjetivoPorCarril(atq, rival, uid)) {
@@ -1249,17 +1444,9 @@ export default function App() {
       return;
     }
 
-    // 7. Seleccionar / deseleccionar soldado aliado o Catapulta armada
+    // 7. Seleccionar / deseleccionar soldado aliado
     if (jugadorIndice === 0) {
-      const cat = esDefensa
-        ? humano.defensas.find((d) => d.uid === uid && d.id === 'catapulta')
-        : null;
-      if (esDefensa && !cat) return;
-      if (cat && cat.armando) {
-        mostrarAviso('La Catapulta aún se está armando (5 PV). Estará lista el próximo turno (4 PV, 3 daño).');
-        return;
-      }
-      if (cat && cat.pv <= 0) return;
+      if (esDefensa) return;
       reproducirSonido('seleccionar', prefs.sonidoActivo);
       if (modo.tipo === 'ATACAR' && modo.uidAtacante === uid) {
         setModo({ tipo: 'NINGUNO' });
@@ -1340,6 +1527,15 @@ export default function App() {
           >
             {vista3D ? <LayoutGrid className="w-3.5 h-3.5" /> : <Box className="w-3.5 h-3.5" />}
             <span>{vista3D ? '2D' : '3D'}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => iniciarBatallaAstralPrueba(true)}
+            className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11.5px] font-semibold bg-[#7e22ce]/28 border border-[#c084fc]/55 text-[#f3e8ff] hover:bg-[#7e22ce]/45 whitespace-nowrap shrink-0 cursor-pointer"
+            title="Ir directo a la Batalla Astral (prueba)"
+          >
+            <Sparkles className="w-3.5 h-3.5 text-[#e879f9]" />
+            <span className="hidden sm:inline">Astral</span>
           </button>
           <button
             type="button"
@@ -1496,13 +1692,38 @@ export default function App() {
                         </span>
                       </div>
                       <div className="flex items-center gap-1">
-                        <div className="flex-1 h-1.5 rounded-full bg-black/70 overflow-hidden">
-                          <div
-                            className={`h-full transition-all duration-200 ${
-                              pct > 50 ? 'bg-[#fb7185]' : pct > 25 ? 'bg-[#f59e0b]' : 'bg-[#ef4444]'
-                            }`}
-                            style={{ width: `${pct}%` }}
-                          />
+                        <div
+                          className="flex-1 min-w-[44px] h-2 flex items-stretch gap-[1.5px] p-[1px] rounded-[3px] bg-black/75 border border-[#fb7185]/35"
+                          role="progressbar"
+                          aria-valuenow={en.pv}
+                          aria-valuemin={0}
+                          aria-valuemax={en.pvMax}
+                        >
+                          {Array.from({ length: Math.max(1, Math.min(en.pvMax, 14)) }).map((_, segIdx) => {
+                            const totalSeg = Math.max(1, Math.min(en.pvMax, 14));
+                            const lleno =
+                              en.pvMax <= 14
+                                ? segIdx < en.pv
+                                : segIdx < Math.ceil((en.pv / en.pvMax) * totalSeg);
+                            return (
+                              <span
+                                key={`eseg-${en.uid}-${segIdx}`}
+                                className={`relative flex-1 rounded-[1px] overflow-hidden transition-colors ${
+                                  lleno
+                                    ? pct > 50
+                                      ? 'bg-gradient-to-b from-[#fda4af] to-[#e11d48]'
+                                      : pct > 25
+                                        ? 'bg-gradient-to-b from-[#fde047] to-[#d97706]'
+                                        : 'bg-gradient-to-b from-[#fca5a5] to-[#b91c1c]'
+                                    : 'bg-white/10'
+                                }`}
+                              >
+                                {lleno && (
+                                  <span className="absolute inset-x-0 top-0 h-[36%] bg-white/30" />
+                                )}
+                              </span>
+                            );
+                          })}
                         </div>
                         <span className="text-[8.5px] font-extrabold tabular-nums text-[#ffe4e6] shrink-0">
                           {en.pv}/{en.pvMax}
@@ -1618,6 +1839,14 @@ export default function App() {
                 atacanteSeleccionado.arquerosGemelos &&
                 puedeAtacar(estado, humano, atacanteSeleccionado)
             )}
+            puedeEstocadaSeleccionado={Boolean(
+              atacanteSeleccionado &&
+                puedeUsarEstocadaPerforante(estado, humano, atacanteSeleccionado.uid)
+            )}
+            puedeAtraerSeleccionado={Boolean(
+              atacanteSeleccionado &&
+                puedeAtraerGuardian(estado, humano, atacanteSeleccionado.uid)
+            )}
             puedeInvocarHadaSeleccionado={Boolean(
               atacanteSeleccionado &&
                 puedeCampeonInvocarHada(estado, humano, atacanteSeleccionado.uid)
@@ -1656,6 +1885,20 @@ export default function App() {
               if (!atacanteSeleccionado) return;
               reproducirSonido('seleccionar', prefs.sonidoActivo);
               setModo({ tipo: 'DIVIDIR_GEMELOS', uidAtacante: atacanteSeleccionado.uid });
+            }}
+            onIniciarEstocada={() => {
+              if (!atacanteSeleccionado) return;
+              reproducirSonido('seleccionar', prefs.sonidoActivo);
+              setModo({
+                tipo: 'ESTOCADA_PERFORANTE',
+                uidAtacante: atacanteSeleccionado.uid,
+                elegidos: [],
+              });
+            }}
+            onIniciarAtraer={() => {
+              if (!atacanteSeleccionado) return;
+              reproducirSonido('seleccionar', prefs.sonidoActivo);
+              setModo({ tipo: 'ATRAER', uidGuardian: atacanteSeleccionado.uid });
             }}
             onIniciarLluviaFlechas={() => {
               if (!atacanteSeleccionado) return;
@@ -1737,9 +1980,7 @@ export default function App() {
                 return;
               }
               if (modo.tipo !== 'ATACAR') return;
-              const atq =
-                humano.soldados.find((s) => s.uid === modo.uidAtacante) ??
-                humano.defensas.find((d) => d.uid === modo.uidAtacante && d.id === 'catapulta');
+              const atq = humano.soldados.find((s) => s.uid === modo.uidAtacante);
               if (atq && !puedeAtacarObjetivoPorCarril(atq, rival, null)) {
                 mostrarAviso('No puedes atacar el castillo mientras haya una defensa operativa en tu carril.');
                 return;
@@ -1869,6 +2110,14 @@ export default function App() {
               atacanteSeleccionado.arquerosGemelos &&
               puedeAtacar(estado, humano, atacanteSeleccionado)
           )}
+          puedeEstocadaSeleccionado={Boolean(
+            atacanteSeleccionado &&
+              puedeUsarEstocadaPerforante(estado, humano, atacanteSeleccionado.uid)
+          )}
+          puedeAtraerSeleccionado={Boolean(
+            atacanteSeleccionado &&
+              puedeAtraerGuardian(estado, humano, atacanteSeleccionado.uid)
+          )}
           puedeInvocarHadaSeleccionado={Boolean(
             atacanteSeleccionado &&
               puedeCampeonInvocarHada(estado, humano, atacanteSeleccionado.uid)
@@ -1904,6 +2153,20 @@ export default function App() {
             if (!atacanteSeleccionado) return;
             reproducirSonido('seleccionar', prefs.sonidoActivo);
             setModo({ tipo: 'DIVIDIR_GEMELOS', uidAtacante: atacanteSeleccionado.uid });
+          }}
+          onIniciarEstocada={() => {
+            if (!atacanteSeleccionado) return;
+            reproducirSonido('seleccionar', prefs.sonidoActivo);
+            setModo({
+              tipo: 'ESTOCADA_PERFORANTE',
+              uidAtacante: atacanteSeleccionado.uid,
+              elegidos: [],
+            });
+          }}
+          onIniciarAtraer={() => {
+            if (!atacanteSeleccionado) return;
+            reproducirSonido('seleccionar', prefs.sonidoActivo);
+            setModo({ tipo: 'ATRAER', uidGuardian: atacanteSeleccionado.uid });
           }}
           onIniciarLluviaFlechas={() => {
             if (!atacanteSeleccionado) return;
@@ -1976,6 +2239,19 @@ export default function App() {
                 setModo({ tipo: 'ARIETE', indiceMano });
               } else {
                 actualizarPartida((next) => usarAriete(next, next.jugadores[0], indiceMano), {
+                  avanzar: true,
+                  sonido: 'ataque',
+                });
+              }
+              return;
+            }
+            if (idCarta === 'catapulta') {
+              const activas = rival.defensas.filter((d) => d.pv > 0);
+              if (activas.length > 1) {
+                reproducirSonido('seleccionar', prefs.sonidoActivo);
+                setModo({ tipo: 'CATAPULTA', indiceMano });
+              } else {
+                actualizarPartida((next) => usarCatapulta(next, next.jugadores[0], indiceMano), {
                   avanzar: true,
                   sonido: 'ataque',
                 });
@@ -2173,6 +2449,7 @@ export default function App() {
           estado={estado}
           jugador={humano}
           esHumano={true}
+          mensajeTurno={textoGuia()}
           modoJoyaActivo={modo.tipo === 'JOYA'}
           modoPrestadaActivo={modo.tipo === 'PRESTADA'}
           onAbrirPila={(tipo) => setPilaAbierta({ jugadorIndice: 0, tipo })}
@@ -2392,6 +2669,7 @@ export default function App() {
                           : def.tipo === 'defensa'
                             ? 'eq-card-cat-defensa'
                             : def.id === 'ariete' ||
+                                def.id === 'catapulta' ||
                                 def.id === 'orin' ||
                                 def.id === 'resucitadora' ||
                                 def.tipo === 'hada'
@@ -2656,6 +2934,21 @@ export default function App() {
             }
           });
         }}
+        onTirarDadoDefensas={() => {
+          actualizarPartida((next) => {
+            return Boolean(tirarDadoDefensas(next));
+          }, { sonido: 'talisman' });
+        }}
+        onColocarDefensaDraft={(tipo, carril) => {
+          actualizarPartida((next) => {
+            return colocarDefensaDraft(next, 0, tipo, carril);
+          }, { sonido: 'invocar' });
+        }}
+        onContinuarTrasDraft={() => {
+          actualizarPartida((next) => {
+            return avanzarTrasDraftDefensas(next);
+          }, { sonido: 'seleccionar' });
+        }}
         onElegirTalisman={(nombre: NombreTalisman) => {
           actualizarPartida((next) => {
             if (!elegirTalisman(next, next.jugadores[0], nombre)) return false;
@@ -2667,6 +2960,11 @@ export default function App() {
         onResolverEquinoccio={(signo: SignoEquinoccio) => {
           actualizarPartida((next) => {
             resolverEquinoccio(next, signo);
+          }, { sonido: 'fase' });
+        }}
+        onElegirCartaEquinoccio={(idCarta: IdCarta) => {
+          actualizarPartida((next) => {
+            elegirCartaEquinoccio(next, idCarta);
           }, { sonido: 'fase' });
         }}
         onResolverPptCielo={(signo: SignoPpt) => {
@@ -2970,8 +3268,14 @@ export default function App() {
         const nat = NATURALEZA_LIDER[humano.lider];
         const cartasDevolver = humano.mano
           .map((id, indice) => ({ id, indice }))
-          .filter((c) => c.indice !== intercambioModal.indiceManoEspecial);
-        const unicasMazo = [...new Set(humano.mazo)];
+          .filter(
+            (c) =>
+              c.indice !== intercambioModal.indiceManoEspecial &&
+              CARTAS[c.id].tipo !== 'tributo'
+          );
+        const unicasMazo = [...new Set(humano.mazo)].filter(
+          (id) => CARTAS[id].tipo !== 'tributo'
+        );
         return (
           <div
             className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/72 eq-anim-fade"
@@ -3087,16 +3391,7 @@ export default function App() {
       <ClockTransition reloj={relojVisual} />
 
       {/* Resplandor astral en toda la pantalla que anuncia Equinoccio y Batalla Astral */}
-      <EquinoxRadiance
-        activo={resplandorAstral}
-        onSaltar={() => {
-          if (timerAstralRef.current !== null) {
-            window.clearTimeout(timerAstralRef.current);
-            timerAstralRef.current = null;
-          }
-          setResplandorAstral(null);
-        }}
-      />
+      <EquinoxRadiance activo={resplandorAstral} />
 
       {/* Banner cinematográfico al cambiar entre fase Solar y Lunar */}
       {bannerFase && (

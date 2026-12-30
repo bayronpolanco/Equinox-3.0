@@ -2,6 +2,7 @@ import { REGLAS } from '../config';
 import { CARTAS } from '../data/cards';
 import { EstadoJugador, EstadoPartida, IdCarta } from '../types';
 import {
+  colocarDefensaDraft,
   descartarCarta,
   invocarCarta,
   joyasRecuperables,
@@ -12,10 +13,12 @@ import {
   obtenerResucitadoraDisponible,
   puedeInvocar,
   puedeUsarAriete,
+  puedeUsarCatapulta,
   puedeUsarEdificio,
   puedeUsarEspecial,
   puedeUsarHada,
   usarAriete,
+  usarCatapulta,
   usarCurarHada,
   usarDespojo,
   usarEdificioPueblo,
@@ -24,10 +27,12 @@ import {
   usarHadaSopor,
   usarJoyaActiva,
   usarMartilloOrin,
+  usarMitica,
   usarSopor,
   usarTrascenderCarta,
   usarTributoEnUnidad,
 } from './actions';
+import { Carril } from '../types';
 import {
   ataqueEfectivoDe,
   calcularDanioAUnidad,
@@ -35,6 +40,7 @@ import {
   cruzarPuenteUnidad,
   ejecutarAtaque,
   ejecutarLluviaFlechasGemelos,
+  esVoladora,
   puedeAtacar,
   puedeAtacarObjetivoPorCarril,
   sinDefensaEnCarril,
@@ -90,13 +96,6 @@ function intentarAtacarIA(
   ia: EstadoJugador,
   humano: EstadoJugador
 ): boolean {
-  for (const cat of ia.defensas) {
-    if (cat.id !== 'catapulta' || !puedeAtacar(estado, ia, cat)) continue;
-    const defObj = humano.defensas.find((d) => d.pv > 0 && !d.inmune);
-    if (defObj && ejecutarAtaque(estado, ia, cat.uid, defObj.uid)) return true;
-    if (ejecutarAtaque(estado, ia, cat.uid, null)) return true;
-  }
-
   for (const soldado of ia.soldados) {
     if (!puedeAtacar(estado, ia, soldado)) continue;
 
@@ -106,7 +105,7 @@ function intentarAtacarIA(
       let maxObjetivos = 1;
       for (const c of [0, 1, 2] as const) {
         const cant =
-          humano.soldados.filter((s) => s.carril === c).length +
+          humano.soldados.filter((s) => s.carril === c && !esVoladora(s.id)).length +
           humano.defensas.filter((d) => d.pv > 0 && d.carril === c).length;
         if (cant > maxObjetivos) {
           maxObjetivos = cant;
@@ -239,6 +238,18 @@ function elegirAccionIA(estado: EstadoPartida, ia: EstadoJugador, humano: Estado
     }
   }
 
+  // 3b. Juega carta mítica (Cometa / Eclipse) si hay al menos 2 soldados en campo.
+  const idxMitica = ia.mano.findIndex((id) => id === 'cometa' || id === 'eclipse');
+  if (
+    idxMitica >= 0 &&
+    ia.soldados.length >= 2 &&
+    ia.soldados.some((s) => !s.atacoEstaRonda && s.turnosDormido === 0) &&
+    puedeUsarEspecial(estado, ia, ia.mano[idxMitica]) &&
+    usarMitica(estado, ia, idxMitica)
+  ) {
+    return true;
+  }
+
   // 4. Intenta atacar.
   if (intentarAtacarIA(estado, ia, humano)) return true;
 
@@ -255,7 +266,15 @@ function elegirAccionIA(estado: EstadoPartida, ia: EstadoJugador, humano: Estado
     return true;
   }
 
-  // 7. Destruye defensa inutilizada con Ariete.
+  // 7. Lanza hechizo Catapulta (daño directo a defensas operativas) o Ariete.
+  const idxCat = ia.mano.indexOf('catapulta');
+  if (idxCat >= 0 && puedeUsarCatapulta(estado, ia)) {
+    const defObj = [...humano.defensas]
+      .filter((d) => d.pv > 0 && !d.inmune)
+      .sort((a, b) => (a.id === 'muralla' ? -1 : 1) - (b.id === 'muralla' ? -1 : 1) || a.pv - b.pv)[0];
+    if (defObj && usarCatapulta(estado, ia, idxCat, defObj.uid)) return true;
+  }
+
   const idxAriete = ia.mano.indexOf('ariete');
   if (idxAriete >= 0 && puedeUsarAriete(estado, ia) && usarAriete(estado, ia, idxAriete)) {
     return true;
@@ -356,10 +375,10 @@ function elegirAccionIA(estado: EstadoPartida, ia: EstadoJugador, humano: Estado
     return true;
   }
 
-  // 13. Si no tiene defensas operativas ni en mano, solicita una Torre menor.
+  // 13. Si perdió defensas y tiene espacio en un carril vacío, levanta una Torre en el Campo.
   if (
+    ia.defensas.length < REGLAS.maxDefensas &&
     sinDefensasOperativas(ia) &&
-    !ia.mano.some((id) => CARTAS[id].tipo === 'defensa') &&
     puedeUsarEdificio(estado, ia, 'entregar_torre') &&
     usarEdificioPueblo(estado, ia, 'entregar_torre', {})
   ) {
@@ -367,6 +386,43 @@ function elegirAccionIA(estado: EstadoPartida, ia: EstadoJugador, humano: Estado
   }
 
   return false;
+}
+
+/** Ejecuta la colocación inteligente de una defensa de la IA durante el draft A B B A A B. */
+export function ejecutarTurnoDraftIA(estado: EstadoPartida): boolean {
+  const draft = estado.draftDefensas;
+  if (estado.subfase !== 'ELEGIR_DEFENSAS' || !draft) return false;
+  if (draft.dado && !draft.dado.resuelto) return false;
+  if (draft.paso >= draft.orden.length || draft.orden[draft.paso] !== 1) return false;
+
+  const ia = estado.jugadores[1];
+  const humano = estado.jugadores[0];
+  const vacios = ([1, 0, 2] as Carril[]).filter((c) => !ia.defensas.some((d) => d.carril === c));
+  if (vacios.length === 0) return false;
+
+  const res = draft.reservas[1];
+  const murallasPuestas = ia.defensas.filter((d) => d.id === 'muralla').length;
+  // Prioridad: asegurar Muralla en el centro si está libre, y Torres en los costados (o 2da muralla frente a Muralla rival)
+  let carrilElegido: Carril = vacios[0];
+  const centroLibre = vacios.includes(1);
+  const frenteMuralla = vacios.find((c) => humano.defensas.some((d) => d.carril === c && d.id === 'muralla'));
+
+  let tipo: 'muralla' | 'torre';
+  if (res.muralla > 0 && murallasPuestas === 0 && centroLibre) {
+    tipo = 'muralla';
+    carrilElegido = 1;
+  } else if (res.muralla > 0 && murallasPuestas < 2 && (frenteMuralla !== undefined || Math.random() < 0.42)) {
+    tipo = 'muralla';
+    carrilElegido = frenteMuralla ?? vacios[0];
+  } else if (res.torre > 0) {
+    tipo = 'torre';
+    carrilElegido = vacios.find((c) => c !== 1) ?? vacios[0];
+  } else {
+    tipo = 'muralla';
+    carrilElegido = vacios[0];
+  }
+
+  return colocarDefensaDraft(estado, 1, tipo, carrilElegido);
 }
 
 /** Ejecuta el turno completo de la IA en mesa (descarte, protección gratuita y 1 acción con coste). */

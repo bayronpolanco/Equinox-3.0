@@ -45,6 +45,7 @@ interface CardViewProps {
 
 function claseArquetipo(id: IdCarta, naturalezaLider?: Naturaleza): string {
   const def = CARTAS[id];
+  if (def.tipo === 'mitica') return 'eq-card-cat-mitica';
   if (id === 'campeon') return 'eq-card-cat-campeon';
   if (id === 'lancero' || id === 'guardian') return 'eq-card-cat-comun';
   if (def.tipo === 'defensa') return 'eq-card-cat-defensa';
@@ -64,9 +65,11 @@ function claseArquetipo(id: IdCarta, naturalezaLider?: Naturaleza): string {
 
 function etiquetaArquetipo(id: IdCarta, esGemelos = false): string {
   const def = CARTAS[id];
+  if (def.tipo === 'mitica') return def.raza === 'Día' ? 'Mítica · Solar' : 'Mítica · Lunar';
   if (id === 'campeon') return 'Campeón';
   if (id === 'lancero') return esGemelos ? 'Gemelos' : 'Común';
   if (id === 'guardian') return 'Común';
+  if (id === 'catapulta') return 'Hechizo · Asedio';
   if (id === 'orin') return 'Especial · Enano';
   if (id === 'resucitadora') return 'Especial';
   switch (def.tipo) {
@@ -229,14 +232,9 @@ export const CardView: React.FC<CardViewProps> = ({
 
           {/* Indicadores de estado discretos arriba a la derecha */}
           <div className="absolute top-0.5 right-0.5 flex items-center gap-0.5">
-            {unidad?.atacoEstaRonda && (def.tipo === 'soldado' || (def.id === 'catapulta' && !unidad.armando)) && (
+            {unidad?.atacoEstaRonda && def.tipo === 'soldado' && (
               <span className="p-0.5 rounded bg-black/75 text-[#d6dbeb]" title="Ya atacó esta ronda">
                 <Clock className="w-2.5 h-2.5" />
-              </span>
-            )}
-            {unidad?.id === 'catapulta' && unidad.armando && (
-              <span className="px-1 py-0.5 rounded bg-[#78350f]/95 text-[#fde68a] text-[8.5px] font-bold leading-none" title="Armando (inútil este turno)">
-                Armando
               </span>
             )}
             {unidad && unidad.turnosDormido > 0 && (
@@ -252,6 +250,14 @@ export const CardView: React.FC<CardViewProps> = ({
             {unidad?.trasciende && (
               <span className="p-0.5 rounded bg-[#6b4d12]/90 text-[#ffe494]" title="Trasciende">
                 <Sparkles className="w-2.5 h-2.5" />
+              </span>
+            )}
+            {unidad?.trascendida && (
+              <span
+                className="px-1 py-0.5 rounded bg-gradient-to-r from-[#f59e0b] to-[#a855f7] text-white text-[8px] font-extrabold leading-none shadow"
+                title="Evolucionada tras Trascender"
+              >
+                ✦ Evol
               </span>
             )}
           </div>
@@ -283,7 +289,7 @@ export const CardView: React.FC<CardViewProps> = ({
         )}
 
         {/* Orbe de Ataque (izquierda) y PV (derecha) */}
-        {(esUnidadCombate || (id === 'catapulta' && (!unidad || !unidad.armando))) && (
+        {esUnidadCombate && (
           <span
             className="absolute -bottom-1.5 -left-1.5 min-w-[23px] h-[23px] px-1 rounded-full bg-gradient-to-b from-[#ffc259] via-[#e37d1b] to-[#8f3606] border-[1.5px] border-[#fff0c2] text-[#1a0d02] text-[11px] font-extrabold inline-flex items-center justify-center tabular-nums shadow-md"
             title={`Ataque: ${ataqueActual}`}
@@ -386,34 +392,40 @@ export const CardView: React.FC<CardViewProps> = ({
     : '';
 
   const textoEfectoCorto =
-    def.tipo === 'hada'
-      ? 'Voladora · 2/1+1 · +2 PV'
-      : def.tipo === 'tributo'
-        ? def.id === 'aumento'
-          ? `+${REGLAS.valorAumento} Ataque`
-          : `+${REGLAS.valorProteccion} Escudo`
-        : def.tipo === 'especial'
-          ? def.id === 'intercambio'
-            ? 'Cambia 1 por mazo'
-            : def.id === 'despojo'
-              ? 'Descarta >ATQ rival'
-              : def.id === 'sopor'
-                ? 'Duerme rival 2R'
-                : def.id === 'trascender_carta'
-                  ? 'Marca Trascender'
-                  : '3 daño / Destruye'
-          : def.id === 'orin'
-            ? 'Martillo · +3 vs Def'
-            : def.id === 'resucitadora'
-              ? 'Voladora · Duerme / +3 PV'
-              : def.id === 'lancero'
-                ? 'Lluvia 2 fila · 6 / 3+3'
-                : def.id === 'guardian'
-                  ? 'Cubre 6 PV / Presta +3'
-                  : null;
+    def.tipo === 'mitica'
+      ? '+1 ATQ a aliados'
+      : def.tipo === 'hada'
+        ? 'Voladora · 2/1+1 · +2 PV'
+        : def.tipo === 'tributo'
+          ? def.id === 'aumento'
+            ? `+${REGLAS.valorAumento} Ataque`
+            : `+${REGLAS.valorProteccion} Escudo`
+          : def.tipo === 'especial'
+            ? def.id === 'intercambio'
+              ? 'Cambia 1 por mazo'
+              : def.id === 'despojo'
+                ? 'Descarta >ATQ rival'
+                : def.id === 'sopor'
+                  ? 'Duerme rival 2R'
+                  : def.id === 'trascender_carta'
+                    ? 'Marca Trascender'
+                    : def.id === 'catapulta'
+                      ? '3 daño directo a defensas'
+                      : '3 daño / Destruye'
+            : def.id === 'orin'
+              ? 'Martillo · +3 vs Def'
+              : def.id === 'resucitadora'
+                ? 'Voladora · Duerme / +3 PV'
+                : def.id === 'lancero'
+                  ? 'Lluvia 2 fila · 6 / 3+3'
+                  : def.id === 'guardian'
+                    ? 'Cubre 6 PV / Presta +3'
+                    : null;
 
   const iconoTipo =
-    def.tipo === 'defensa' ? (
+    def.tipo === 'mitica' ? (
+      <Sparkles className="w-2.5 h-2.5 text-[#fde047]" />
+    ) : def.tipo === 'defensa' ? (
       <Castle className="w-2.5 h-2.5 text-[#a4c8ff]" />
     ) : def.tipo === 'hada' ? (
       esSolar ? (
@@ -496,7 +508,7 @@ export const CardView: React.FC<CardViewProps> = ({
 
         {esUnidadCombate || def.tipo === 'defensa' ? (
           <div className="mt-1 flex items-center justify-between gap-1 text-[11px] font-extrabold tabular-nums">
-            {esUnidadCombate || id === 'catapulta' ? (
+            {esUnidadCombate ? (
               <span className="inline-flex items-center gap-0.5 text-[#ffbe55]">
                 <Flame className="w-3 h-3" />
                 {ataqueActual}
@@ -550,6 +562,7 @@ export const CardView: React.FC<CardViewProps> = ({
               </span>
             )}
             {unidad.trasciende && <span className="text-[#f0c766]">Trasciende</span>}
+            {unidad.trascendida && <span className="text-[#fde047] font-bold">✦ Evol</span>}
           </div>
         )}
 

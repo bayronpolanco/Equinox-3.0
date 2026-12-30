@@ -1,11 +1,14 @@
 import { REGLAS } from '../config';
 import {
   CARTAS,
+  NATURALEZA_LIDER,
   PPT_VENCE_A,
   PREMIOS_EQUINOCCIO,
   SIGNOS_EQUINOCCIO,
   SIGNOS_PPT,
   SIGNO_VENCE_A,
+  cartasElegiblesParaMazo,
+  nombreCarta,
 } from '../data/cards';
 import { TALISMANES } from '../data/talismans';
 import { EstadoJugador, EstadoPartida, IdCarta, SignoEquinoccio, SignoPpt } from '../types';
@@ -136,27 +139,61 @@ export function finalizarRonda(estado: EstadoPartida): void {
     estado.ronda = 0;
     estado.subfase = 'EQUINOCCIO';
     estado.ultimoEquinoccio = null;
-    registrar(estado, '¡Llega el Equinoccio! Elige Sol, Luna o Estrella.');
+    estado.opcionesEquinoccio = prepararOpcionesEquinoccio(estado);
+    registrar(estado, '¡Llega el Equinoccio! Elige 1 carta extra entre 2 (sin cartas de bonificación).');
     return;
   }
 
   iniciarRonda(estado);
 }
 
-/** Ejecuta el cambio de fase (Trascender, regreso a la mano, reinicio de horas y edificios). */
+/** Sortea 2 cartas distintas (excluyendo bonificaciones) para el premio de Equinoccio. */
+function prepararOpcionesEquinoccio(estado: EstadoPartida): IdCarta[] {
+  const humano = estado.jugadores[0];
+  const nat = NATURALEZA_LIDER[humano.lider];
+  const unicasMazo = [...new Set(humano.mazo.filter((id) => CARTAS[id].tipo !== 'tributo'))];
+  const pool =
+    unicasMazo.length >= 2
+      ? unicasMazo
+      : [...new Set(cartasElegiblesParaMazo(nat).filter((id) => CARTAS[id].tipo !== 'tributo'))];
+  return mezclar(pool).slice(0, 2);
+}
+
+/** Determina si una unidad ya posee habilidades activas/especiales de base (para evolución al Trascender). */
+function tieneHabilidadesBase(id: IdCarta): boolean {
+  return (
+    id === 'orin' ||
+    id === 'resucitadora' ||
+    id === 'lancero' ||
+    id === 'helia' ||
+    id === 'brisol' ||
+    id === 'nyra' ||
+    id === 'lunet'
+  );
+}
+
+/** Ejecuta el cambio de fase (Trascender con evolución, regreso a la mano, reinicio de horas y edificios). */
 export function cambiarDeFase(estado: EstadoPartida): void {
   for (const jugador of estado.jugadores) {
+    const nat = NATURALEZA_LIDER[jugador.lider];
     const sobrevivientes = [];
     for (const sol of jugador.soldados) {
       if (sol.trasciende) {
-        const pvAjustado = Math.min(sol.pv, sol.pvMaxBase);
+        const yaTeniaHabilidad = tieneHabilidadesBase(sol.id) || Boolean(sol.trascendida);
+        const nuevoPvMax = sol.pvMaxBase + 2;
+        const nuevoPv = Math.min(nuevoPvMax, sol.pv + 2);
+        const nuevoBonusAtqPerm =
+          (sol.bonusAtqPermanente ?? 0) + (yaTeniaHabilidad ? 2 : 0);
         const trasciendeSol = {
           ...sol,
-          pv: pvAjustado,
+          pvMaxBase: nuevoPvMax,
+          pv: nuevoPv,
           bonusAtaque: 0,
+          bonusAtqPermanente: nuevoBonusAtqPerm,
           atacoEstaRonda: false,
           turnosDormido: 0,
           trasciende: false,
+          trascendida: true,
           avanzado: false,
           prestandoEscudoUid: undefined,
           escudoPrestado: 0,
@@ -166,7 +203,17 @@ export function cambiarDeFase(estado: EstadoPartida): void {
         };
         quitarBonoCoberturaGuardian(trasciendeSol);
         sobrevivientes.push(trasciendeSol);
-        registrar(estado, `${CARTAS[sol.id].nombre} de ${jugador.nombre} trasciende con escudo de ${REGLAS.escudoTrascender}.`);
+        const nom = sol.nombrePropio ?? nombreCarta(sol.id, nat);
+        const descEvo =
+          !sol.trascendida && sol.id === 'campeon'
+            ? '+2 PV y desbloquea Estocada Perforante (3 y 2 de daño en el carril)'
+            : !sol.trascendida && sol.id === 'guardian'
+              ? '+2 PV y desbloquea Atraer (obliga a un enemigo a atacarlo)'
+              : '+2 PV y +2 ATQ permanentes';
+        registrar(
+          estado,
+          `✦ ${nom} de ${jugador.nombre} trasciende y evoluciona: ${descEvo} (escudo ${REGLAS.escudoTrascender}).`
+        );
       } else {
         jugador.mano.push(sol.id);
       }
@@ -216,7 +263,63 @@ export function cambiarDeFase(estado: EstadoPartida): void {
   registrar(estado, `Cambio de fase: ${nombreFase(estado)}.`);
 }
 
-/** Resuelve una ronda de Equinoccio (Sol > Estrella > Luna > Sol). */
+/** Elige 1 de las 2 cartas extra del Equinoccio (sin bonus) e inicia directamente la Batalla Astral. */
+export function elegirCartaEquinoccio(
+  estado: EstadoPartida,
+  idElegida: IdCarta
+): boolean {
+  if (estado.subfase !== 'EQUINOCCIO') return false;
+  if (CARTAS[idElegida].tipo === 'tributo') return false;
+  const opciones = estado.opcionesEquinoccio ?? [];
+  if (opciones.length > 0 && !opciones.includes(idElegida)) return false;
+
+  const humano = estado.jugadores[0];
+  const rival = estado.jugadores[1];
+
+  // Entrega la carta elegida al humano (la saca de su mazo si sigue ahí)
+  const idxMazoH = humano.mazo.indexOf(idElegida);
+  if (idxMazoH >= 0) humano.mazo.splice(idxMazoH, 1);
+  humano.mano.push(idElegida);
+
+  // El rival también recibe 1 carta extra no-bonus aleatoria de su mazo
+  const noBonusRival = rival.mazo.filter((id) => CARTAS[id].tipo !== 'tributo');
+  if (noBonusRival.length > 0) {
+    const elegidaRival = mezclar(noBonusRival)[0];
+    const idxR = rival.mazo.indexOf(elegidaRival);
+    if (idxR >= 0) rival.mazo.splice(idxR, 1);
+    rival.mano.push(elegidaRival);
+  }
+
+  const natH = NATURALEZA_LIDER[humano.lider];
+  const msg = `Eliges ${nombreCarta(idElegida, natH)} como carta extra del Equinoccio. ¡Comienza la Batalla Astral!`;
+  estado.ultimoEquinoccio = msg;
+  estado.opcionesEquinoccio = undefined;
+  registrar(estado, `Equinoccio: ${msg}`);
+
+  const { pv } = estadisticasLiderActual(estado);
+  estado.subfase = 'BATALLA_CIELO';
+  const vidaAstroMax = REGLAS.vidaAstroBase + estado.fase * REGLAS.vidaAstroPorFase;
+  estado.batalla = {
+    turno: estado.primeroEnFase,
+    pvLideres: [pv, pv],
+    ultimoGolpe: msg,
+    turnosTranscurridos: 0,
+    esperandoPpt: false,
+    ultimoPpt: null,
+    ultimoEvento: null,
+    vidaAstroMax,
+    golpesAstro: [0, 0],
+    obstaculosRotos: 0,
+  };
+  for (const j of estado.jugadores) {
+    j.bonosUsadosRonda = 0;
+    j.bonusLider = 0;
+    j.escudoLider = 0;
+  }
+  return true;
+}
+
+/** Resuelve una ronda de Equinoccio legacy (Sol > Estrella > Luna > Sol). */
 export function resolverEquinoccio(
   estado: EstadoPartida,
   signoHumano: SignoEquinoccio
@@ -240,7 +343,6 @@ export function resolverEquinoccio(
     agregarBonoSiCabe(ganador, premio);
   }
 
-  // Inicia la Batalla Astral entre Legendarios.
   const { pv } = estadisticasLiderActual(estado);
   estado.subfase = 'BATALLA_CIELO';
   const vidaAstroMax = REGLAS.vidaAstroBase + estado.fase * REGLAS.vidaAstroPorFase;

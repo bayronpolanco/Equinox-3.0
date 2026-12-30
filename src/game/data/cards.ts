@@ -5,9 +5,9 @@ import { DefinicionCarta, IdCarta, Naturaleza, NombreLider, SignoEquinoccio, Sig
  *
  * Mazo por defecto por jugador = 30 cartas:
  * - Soldados (16): 6 Arqueros + 4 Guardianes + 4 Campeones (Orión) + 1 Enano + 1 Resucitadora
- * - Defensas (4): 2 Murallas + 2 Torres
- * - Especiales (10): 2 Arietes + 4 Hadas (según la naturaleza del líder) + 1 Trueque Astral + 1 Eclipse Mental + 1 Canto de Sopor + 1 Sello de Trascender
- *   Total = 16 + 4 + 10 = 30 cartas exactas.
+ * - Defensas: NO son cartas (se eligen y colocan 3 en el draft previo con orden A B B A A B)
+ * - Especiales / Hechizos (14): 2 Catapultas + 3 Arietes + 4 Hadas (según la naturaleza del líder) + 1 Trueque Astral + 1 Eclipse Mental + 1 Canto de Sopor + 1 Sello de Trascender + 1 Mítica (Cometa/Eclipse)
+ *   Total = 16 + 14 = 30 cartas exactas.
  */
 export const CARTAS: Record<IdCarta, DefinicionCarta> = {
   lancero: {
@@ -17,7 +17,7 @@ export const CARTAS: Record<IdCarta, DefinicionCarta> = {
     coste: 1,
     ataque: 2,
     pv: 3,
-    descripcion: 'Arquero (a distancia, alcanza voladoras). Fusiona 2 arqueros (en campo o directo desde tu mano) para formar Arqueros gemelos permanentes: 6 de daño, 3 y 3 o Lluvia de flechas (2 de daño a todo un carril).',
+    descripcion: 'Arquero (a distancia). Fusiona 2 arqueros (en campo o directo desde tu mano) para formar Arqueros gemelos permanentes: 6 de daño, 3 y 3 o Lluvia de flechas (2 de daño a todo un carril terrestre). No alcanza hadas.',
     copiasEnMazo: 6,
   },
   guardian: {
@@ -57,7 +57,7 @@ export const CARTAS: Record<IdCarta, DefinicionCarta> = {
     coste: 3,
     ataque: 1,
     pv: 4,
-    descripcion: 'Hada voladora (Aurelia solar / Selena lunar). Solo unidades a distancia la dañan. Habilidad (1h): duerme 1 enemigo (2R) o duerme 1 aliado (1R) para curarlo +3 PV.',
+    descripcion: 'Hada voladora (Aurelia solar / Selena lunar). Solo otras hadas pueden dañarla. Habilidad (1h): duerme 1 enemigo (2R) o duerme 1 aliado (1R) para curarlo +3 PV.',
     copiasEnMazo: 1,
   },
   muralla: {
@@ -67,8 +67,8 @@ export const CARTAS: Record<IdCarta, DefinicionCarta> = {
     coste: 4,
     ataque: 0,
     pv: 6,
-    descripcion: 'Defensa mayor. Mientras esté operativa, tus soldados reciben 1 daño menos y tu pueblo está protegido.',
-    copiasEnMazo: 2,
+    descripcion: 'Defensa mayor elegida antes de desplegar. Mientras esté operativa, tus soldados reciben 1 daño menos y tu castillo está protegido.',
+    copiasEnMazo: 0,
   },
   torre: {
     id: 'torre',
@@ -77,18 +77,17 @@ export const CARTAS: Record<IdCarta, DefinicionCarta> = {
     coste: 2,
     ataque: 0,
     pv: 3,
-    descripcion: 'Defensa menor de despliegue rápido. Protege tu pueblo y reduce en 1 el daño recibido.',
-    copiasEnMazo: 1,
+    descripcion: 'Defensa menor elegida antes de desplegar. Protege tu castillo, reduce en 1 el daño recibido y dispara a enemigos cuerpo a cuerpo que crucen el puente o ataquen defensas/castillo colindantes.',
+    copiasEnMazo: 0,
   },
   catapulta: {
     id: 'catapulta',
     nombre: 'Catapulta',
-    tipo: 'defensa',
-    coste: 3,
+    tipo: 'especial',
+    coste: 2,
     ataque: 3,
-    pv: 5,
-    descripcion: 'Defensa de asedio. En su primer turno se arma (5 PV, inútil). Al siguiente turno queda armada (4 PV) y hace 3 de daño solo a defensas o al castillo rival.',
-    copiasEnMazo: 1,
+    descripcion: 'Hechizo de asedio: lanza un peñasco que inflige 3 de daño directo exclusivamente a una defensa rival operativa (ignora escudos y penalizaciones; no afecta soldados ni al castillo).',
+    copiasEnMazo: 2,
   },
   ariete: {
     id: 'ariete',
@@ -96,7 +95,7 @@ export const CARTAS: Record<IdCarta, DefinicionCarta> = {
     tipo: 'especial',
     coste: 2,
     descripcion: 'Ariete Kragor: inflige 3 de daño a una defensa rival operativa sin destruirla, o la destruye definitivamente si ya está inutilizada (0 PV).',
-    copiasEnMazo: 2,
+    copiasEnMazo: 3,
   },
   intercambio: {
     id: 'intercambio',
@@ -140,7 +139,7 @@ export const CARTAS: Record<IdCarta, DefinicionCarta> = {
     pv: 2,
     valorBendicion: 2,
     objetivosHada: 2,
-    descripcion: 'Hada Solar voladora (Mia): solo unidades a distancia la dañan. Al entrar: 2 daño a 1 enemigo, 1+1 a 2 o solo colócala en su carril. En campo (1h): cura +2 PV a un aliado.',
+    descripcion: 'Hada Solar voladora (Mia): solo otras hadas pueden dañarla. Al entrar: 2 daño a 1 enemigo, 1+1 a 2 o solo colócala en su carril. En campo (1h): cura +2 PV a un aliado.',
     copiasEnMazo: 2,
   },
   brisol: {
@@ -153,7 +152,7 @@ export const CARTAS: Record<IdCarta, DefinicionCarta> = {
     pv: 2,
     valorBendicion: 2,
     objetivosHada: 2,
-    descripcion: 'Hada Solar voladora (Lua): solo unidades a distancia la dañan. Al entrar: 2 daño a 1 enemigo, 1+1 a 2 o solo colócala en su carril. En campo (1h): cura +2 PV a un aliado.',
+    descripcion: 'Hada Solar voladora (Lua): solo otras hadas pueden dañarla. Al entrar: 2 daño a 1 enemigo, 1+1 a 2 o solo colócala en su carril. En campo (1h): cura +2 PV a un aliado.',
     copiasEnMazo: 2,
   },
   nyra: {
@@ -166,7 +165,7 @@ export const CARTAS: Record<IdCarta, DefinicionCarta> = {
     pv: 2,
     valorBendicion: 2,
     objetivosHada: 2,
-    descripcion: 'Hada Lunar voladora (Midna): solo unidades a distancia la dañan. Al entrar: 2 daño a 1 enemigo, 1+1 a 2 o solo colócala en su carril. En campo (1h): cura +2 PV a un aliado.',
+    descripcion: 'Hada Lunar voladora (Midna): solo otras hadas pueden dañarla. Al entrar: 2 daño a 1 enemigo, 1+1 a 2 o solo colócala en su carril. En campo (1h): cura +2 PV a un aliado.',
     copiasEnMazo: 2,
   },
   lunet: {
@@ -179,8 +178,26 @@ export const CARTAS: Record<IdCarta, DefinicionCarta> = {
     pv: 2,
     valorBendicion: 2,
     objetivosHada: 2,
-    descripcion: 'Hada Lunar voladora (Nina): solo unidades a distancia la dañan. Al entrar: 2 daño a 1 enemigo, 1+1 a 2 o solo colócala en su carril. En campo (1h): cura +2 PV a un aliado.',
+    descripcion: 'Hada Lunar voladora (Nina): solo otras hadas pueden dañarla. Al entrar: 2 daño a 1 enemigo, 1+1 a 2 o solo colócala en su carril. En campo (1h): cura +2 PV a un aliado.',
     copiasEnMazo: 2,
+  },
+  cometa: {
+    id: 'cometa',
+    nombre: 'Cometa',
+    tipo: 'mitica',
+    raza: 'Día',
+    coste: 2,
+    descripcion: 'Carta Mítica Solar (exclusiva de Kopos): otorga +1 de ataque a todos tus soldados en el campo durante esta ronda.',
+    copiasEnMazo: 1,
+  },
+  eclipse: {
+    id: 'eclipse',
+    nombre: 'Eclipse',
+    tipo: 'mitica',
+    raza: 'Noche',
+    coste: 2,
+    descripcion: 'Carta Mítica Lunar (exclusiva de Neevas): otorga +1 de ataque a todos tus soldados en el campo durante esta ronda.',
+    copiasEnMazo: 1,
   },
   aumento: {
     id: 'aumento',
@@ -243,9 +260,7 @@ export const MAX_COPIAS_EN_POOL: Partial<Record<IdCarta, number>> = {
   campeon: 6,
   orin: 3,
   resucitadora: 3,
-  muralla: 3,
-  torre: 3,
-  catapulta: 2,
+  catapulta: 3,
   ariete: 4,
   intercambio: 2,
   despojo: 2,
@@ -255,6 +270,8 @@ export const MAX_COPIAS_EN_POOL: Partial<Record<IdCarta, number>> = {
   brisol: 4,
   nyra: 4,
   lunet: 4,
+  cometa: 2,
+  eclipse: 2,
 };
 
 /** Naturaleza correspondiente a cada líder legendario. */

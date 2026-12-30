@@ -21,11 +21,12 @@ interface DeckModalProps {
 }
 
 const ORDEN_TIPO: Record<string, number> = {
-  soldado: 0,
-  defensa: 1,
-  hada: 2,
-  especial: 3,
-  tributo: 4,
+  mitica: 0,
+  soldado: 1,
+  defensa: 2,
+  hada: 3,
+  especial: 4,
+  tributo: 5,
 };
 
 const ETIQUETA_CRITERIO: Record<CriterioOrden, string> = {
@@ -103,7 +104,7 @@ export const DeckModal: React.FC<DeckModalProps> = ({
       if (t === 'soldado') unidades++;
       else if (t === 'defensa') defensas++;
       else if (t === 'hada') hadas++;
-      else if (t === 'especial') especiales++;
+      else if (t === 'especial' || t === 'mitica') especiales++;
     }
     return { unidades, defensas, hadas, especiales };
   }, [lista]);
@@ -130,7 +131,7 @@ export const DeckModal: React.FC<DeckModalProps> = ({
       onClick={onCerrar}
     >
       <div
-        className={`relative w-full max-w-[700px] max-h-[85dvh] rounded-2xl border-2 flex flex-col overflow-hidden eq-anim-enter shadow-[0_18px_46px_rgba(0,0,0,0.72)] ${
+        className={`relative w-full max-w-[820px] max-h-[88dvh] rounded-2xl border-2 flex flex-col overflow-hidden eq-anim-enter shadow-[0_18px_46px_rgba(0,0,0,0.72)] ${
           esSolar
             ? 'border-[#f5c763]/80 bg-[linear-gradient(155deg,#2a180a_0%,#140d09_55%,#0e0a09_100%)] text-[#fff6df]'
             : 'border-[#8ec2ff]/80 bg-[linear-gradient(155deg,#0f234c_0%,#091228_55%,#070c1c_100%)] text-[#eef5ff]'
@@ -238,19 +239,21 @@ export const DeckModal: React.FC<DeckModalProps> = ({
               {esMazo ? 'No quedan cartas en el mazo.' : 'El descarte está vacío por ahora.'}
             </p>
           ) : (
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 justify-items-center">
+            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-5 justify-items-center py-2">
               {grupos.map(({ id, cantidad }) => (
-                <div key={id} className="relative flex flex-col items-center">
-                  <CardView
-                    id={id}
-                    naturalezaLider={naturaleza}
-                    variante="modal"
-                    subtituloExtra={CARTAS[id].descripcion}
-                    onLongPress={() => onLongPressCarta?.(id)}
-                  />
+                <div key={id} className="relative flex flex-col items-center p-2">
+                  <div className="scale-[1.18] sm:scale-[1.24] origin-center my-3">
+                    <CardView
+                      id={id}
+                      naturalezaLider={naturaleza}
+                      variante="modal"
+                      subtituloExtra={CARTAS[id].descripcion}
+                      onLongPress={() => onLongPressCarta?.(id)}
+                    />
+                  </div>
                   {cantidad > 1 && (
                     <span
-                      className={`absolute -top-2 -right-2 z-20 min-w-[24px] h-[24px] px-1.5 rounded-full border-2 border-[#fff7dc] text-[12px] font-extrabold inline-flex items-center justify-center tabular-nums shadow-md ${
+                      className={`absolute top-1 right-1 z-20 min-w-[28px] h-[28px] px-1.5 rounded-full border-2 border-[#fff7dc] text-[13px] font-extrabold inline-flex items-center justify-center tabular-nums shadow-md ${
                         esSolar
                           ? 'bg-[#e59a24] text-[#281303]'
                           : 'bg-[#60a5fa] text-[#081938]'

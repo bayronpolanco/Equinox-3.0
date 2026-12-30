@@ -53,17 +53,28 @@ export const RulesModal: React.FC<RulesModalProps> = ({ abierto, onCerrar }) => 
             </h3>
             <p className="text-[var(--eq-text-muted)]">
               Cada fase dura 12 horas en 3 rondas de 4h (tras elegir el talismán, el reloj cósmico
-              avanza de 12 a 4, 8 y 12). Al completar las 12h estalla el Equinoccio (Sol vence a
-              Estrella, Estrella a Luna, Luna a Sol). Luego se desata la{' '}
-              <strong>Batalla Astral vertical al mejor de 3</strong>: antes de empezar votan{' '}
-              <strong>2 poderes de los 4 posibles</strong> (si votan distinto se decide en un duelo
-              de Estrella Sol y Luna, o pueden elegir Aleatorio). Cada jugador tiene 1 uso de cada
-              poder por duelo, incluye la <strong>Muralla Doble Zigzag</strong> del color aliado y
-              existen obstáculos con <strong>maldiciones</strong> (como invertir controles). Cuando
-              el astro explota, <strong>gana quien le haya impactado más veces</strong>; quien gane
-              2 de 3 asaltos inflige hasta {REGLAS.maxDanioTerritorioLider} de daño al castillo
-              rival. Un soldado marcado con Trascender conserva sus PV y gana un escudo de{' '}
-              {REGLAS.escudoTrascender} al iniciar la nueva fase.
+              avanza de 12 a 4, 8 y 12). Al completar las 12h llega el Equinoccio:{' '}
+              <strong>eliges 1 carta extra entre 2</strong> de tu mazo (sin cartas de bonificación;
+              tampoco entran en Trueque Astral). Luego se desata la{' '}
+              <strong>Batalla Astral vertical al mejor de 3 (duelo de disparos 2D)</strong>: te
+              mueves de lado a lado por el borde inferior para esquivar y apuntar hacia arriba. Tus{' '}
+              <strong>estrellas fugaces</strong> son ilimitadas, finas y rápidas en cadencia (1 de
+              daño, bloqueadas por obstáculos). Romper <strong>5 obstáculos de carga</strong>{' '}
+              (estrellas, meteoritos o planetas) carga tu habilidad especial:{' '}
+              <strong>Gran Sol / Gran Luna</strong>, mucho más grande y veloz, que{' '}
+              <strong>atraviesa todos los obstáculos</strong> e inflige 2 de daño. Los{' '}
+              <strong>orbes de poder</strong> no cargan la habilidad, pero al romperlos activan
+              poderes (Ráfaga Cometa, Disparo Gemelo, Escudo Orbital, Muralla Doble Zigzag) o
+              maldiciones. Quien gane 2 de 3 asaltos inflige hasta{' '}
+              {REGLAS.maxDanioTerritorioLider} de daño al castillo rival. Al{' '}
+              <strong>Trascender</strong>, una unidad recibe escudo de {REGLAS.escudoTrascender}{' '}
+              y <strong>evoluciona</strong>: si ya tenía habilidades gana +2 PV y +2 ATQ
+              permanentes; el <strong>Campeón trascendido</strong> gana +2 PV y desbloquea{' '}
+              <em>Estocada Perforante</em> (3 y 2 de daño en un carril terrestre); el{' '}
+              <strong>Guardián trascendido</strong> gana +2 PV y desbloquea <em>Atraer</em>{' '}
+              (obliga a una unidad enemiga a atacarlo). Las cartas míticas <strong>Cometa</strong>{' '}
+              (Solar) y <strong>Eclipse</strong> (Lunar) son exclusivas de cada facción y otorgan
+              +1 ATQ a todos tus soldados.
             </p>
           </section>
 
@@ -73,14 +84,18 @@ export const RulesModal: React.FC<RulesModalProps> = ({ abierto, onCerrar }) => 
             </h3>
             <p className="text-[var(--eq-text-muted)]">
               Solo los Guardianes pueden cubrir a un aliado: al cubrir obtienen 6 PV (4 PV si no
-              cubren) y absorben el golpe sin traspasar daño sobrante. La <strong>Catapulta</strong>{' '}
-              es una defensa de asedio (3h): el primer turno se arma (5 PV, inútil) y en el siguiente
-              turno queda armada (4 PV) para infligir 3 de daño únicamente a defensas rivales o al
-              castillo enemigo. Las Hadas (Mia, Lua, Midna y Nina) entran al campo (1 ATQ / 2 PV) y
-              reparten 2 de daño entre hasta 2 rivales (1+1). Dos Arqueros despiertos pueden unirse
-              en Arqueros gemelos (6 de daño a un objetivo o 3+3 repartido entre 2 rivales). Kragor
-              (Ariete) causa {REGLAS.danioArieteOperativa} de daño sin destruir defensas activas, y
-              destruye definitivamente defensas en 0 PV. Antes de jugar puedes armar tu mazo de{' '}
+              cubren) y absorben el golpe sin traspasar daño sobrante. Las <strong>hadas</strong>{' '}
+              (Mia, Lua, Midna, Nina y Aurelia/Selena) son tan rápidas que{' '}
+              <strong>solo otras hadas pueden dañarlas</strong>. Cuando una unidad cuerpo a cuerpo
+              ataca una defensa rival o el castillo sin defensas, cruza el puente y queda expuesta
+              al fuego automático de las <strong>torres colindantes</strong> enemigas. La{' '}
+              <strong>Catapulta</strong> es una defensa de asedio (3h): el primer turno se arma (5
+              PV, inútil) y en el siguiente turno queda armada (4 PV) para infligir 3 de daño
+              únicamente a defensas rivales o al castillo enemigo. Dos Arqueros despiertos pueden
+              unirse en Arqueros gemelos (6 de daño a un objetivo o 3+3 repartido entre 2 rivales, o
+              Lluvia de flechas a todo un carril terrestre). Kragor (Ariete) causa{' '}
+              {REGLAS.danioArieteOperativa} de daño sin destruir defensas activas, y destruye
+              definitivamente defensas en 0 PV. Antes de jugar puedes armar tu mazo de{' '}
               {REGLAS.tamanoMazo} cartas y alternar entre la arena 3D y 2D en cualquier momento.
             </p>
           </section>

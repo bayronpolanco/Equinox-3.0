@@ -57,6 +57,7 @@ import {
   CastleJewelState,
   ForestTreePlacement,
   SharedSceneMats,
+  buildArenaLife,
   buildArrowProjectile,
   buildBrazierPillar,
   buildCastle,
@@ -101,6 +102,8 @@ export interface Arena3DProps {
   puedeCubrirSeleccionado: boolean;
   puedeUnirGemelosSeleccionado: boolean;
   puedeDividirGemelosSeleccionado: boolean;
+  puedeEstocadaSeleccionado?: boolean;
+  puedeAtraerSeleccionado?: boolean;
   puedeInvocarHadaSeleccionado?: boolean;
   puedeCurarHadaSeleccionado?: boolean;
   onSacrificarSeleccionado: () => void;
@@ -108,6 +111,8 @@ export interface Arena3DProps {
   onDejarDeCubrir: (uid: string) => void;
   onIniciarUnirGemelosSeleccionado: () => void;
   onIniciarDividirGemelosSeleccionado: () => void;
+  onIniciarEstocada?: () => void;
+  onIniciarAtraer?: () => void;
   onIniciarLluviaFlechas?: () => void;
   onLluviaFlechasEnCarril?: (carril: Carril) => void;
   onInvocarHadaCampeon?: () => void;
@@ -227,7 +232,7 @@ const CAMARA_CARRILES_RIVAL = {
   target: [0, 0.3, -2.2] as [number, number, number],
 };
 
-/** Garantiza que el castillo del jugador (0, 0..5.9, 7.45) nunca quede entre la cámara y la acción. */
+/** Garantiza que el castillo cósmico + legendario del jugador (0, 0..5.2, 7.45) nunca quede entre la cámara y la acción. */
 function evitarCastilloJugador(
   pos: THREE.Vector3,
   target: THREE.Vector3,
@@ -236,7 +241,7 @@ function evitarCastilloJugador(
   const out = pos.clone();
   const castilloZ = 7.45;
   const castilloHalfW = 3.1;
-  const castilloMaxY = 6.9;
+  const castilloMaxY = 5.8;
 
   // 1. Evitar que la cámara quede dentro o pegada detrás del castillo
   if (Math.abs(out.x) < castilloHalfW + 0.3 && out.z > 5.3 && out.z < 10.8 && out.y < castilloMaxY + 0.4) {
@@ -547,6 +552,8 @@ export const Arena3D: React.FC<Arena3DProps> = (props) => {
     puedeCubrirSeleccionado,
     puedeUnirGemelosSeleccionado,
     puedeDividirGemelosSeleccionado,
+    puedeEstocadaSeleccionado = false,
+    puedeAtraerSeleccionado = false,
     puedeInvocarHadaSeleccionado = false,
     puedeCurarHadaSeleccionado = false,
     onSacrificarSeleccionado,
@@ -554,6 +561,8 @@ export const Arena3D: React.FC<Arena3DProps> = (props) => {
     onDejarDeCubrir,
     onIniciarUnirGemelosSeleccionado,
     onIniciarDividirGemelosSeleccionado,
+    onIniciarEstocada,
+    onIniciarAtraer,
     onIniciarLluviaFlechas,
     onInvocarHadaCampeon,
     onIniciarCurarHada,
@@ -688,15 +697,19 @@ export const Arena3D: React.FC<Arena3DProps> = (props) => {
   const hayModo = modo.tipo !== 'NINGUNO';
 
   const uidUnidadSeleccionada =
-    modo.tipo === 'ATACAR' || modo.tipo === 'DIVIDIR_GEMELOS'
+    modo.tipo === 'ATACAR' ||
+    modo.tipo === 'DIVIDIR_GEMELOS' ||
+    modo.tipo === 'ESTOCADA_PERFORANTE'
       ? modo.uidAtacante
-      : modo.tipo === 'CUBRIR'
-        ? modo.uidProtector
-        : modo.tipo === 'UNIR_GEMELOS'
-          ? modo.uidOrigen
-          : modo.tipo === 'MARTILLO'
-            ? modo.uidOrin
-            : null;
+      : modo.tipo === 'ATRAER'
+        ? modo.uidGuardian
+        : modo.tipo === 'CUBRIR'
+          ? modo.uidProtector
+          : modo.tipo === 'UNIR_GEMELOS'
+            ? modo.uidOrigen
+            : modo.tipo === 'MARTILLO'
+              ? modo.uidOrin
+              : null;
 
   // Cerrar el submenú de cambio de carril al cambiar de modo o unidad
   useEffect(() => {
@@ -745,7 +758,7 @@ export const Arena3D: React.FC<Arena3DProps> = (props) => {
       modo.tipo === 'TRASCENDER_CARTA' ||
       modo.tipo === 'JOYA' ||
       modo.tipo === 'PRESTADA';
-    const modoCarrilesRival = modo.tipo === 'ARIETE' || modo.tipo === 'SOPOR';
+    const modoCarrilesRival = modo.tipo === 'ARIETE' || modo.tipo === 'CATAPULTA' || modo.tipo === 'SOPOR';
 
     if (modoCarrilesPropios || modoCarrilesRival) {
       const targetPreset = modoCarrilesRival ? CAMARA_CARRILES_RIVAL : CAMARA_CARRILES_PROPIOS;
@@ -1808,10 +1821,44 @@ export const Arena3D: React.FC<Arena3DProps> = (props) => {
       raycaster.setFromCamera(pointer, camera);
 
       const hits = raycaster.intersectObjects(boardGroup.children, true);
+      const cb = callbacksRef.current;
+      const modoActual = cb.modo;
+
+      // Durante DESPLEGAR priorizamos el carril (especialmente aéreo) para que los modelos cercanos no bloqueen el clic
+      if (modoActual.tipo === 'DESPLEGAR') {
+        const aliado = cb.estado.jugadores[0];
+        const permitirClicUnidad =
+          modoActual.idCarta === 'lancero' ||
+          (modoActual.idCarta === 'guardian' && Boolean(modoActual.entrarCubriendo));
+
+        if (permitirClicUnidad) {
+          for (const hit of hits) {
+            const meta = buscarHitMeta(hit.object);
+            if (!meta || meta.kind !== 'unit' || meta.jugadorIndice !== 0 || meta.esDefensa || !meta.uid) continue;
+            const sol = aliado.soldados.find((s) => s.uid === meta.uid);
+            if (!sol) continue;
+            const esMergeValido = modoActual.idCarta === 'lancero' && sol.id === 'lancero';
+            const esCoberturaValida =
+              modoActual.idCarta === 'guardian' && Boolean(modoActual.entrarCubriendo);
+            if (esMergeValido || esCoberturaValida) {
+              cb.onClickUnidad(0, meta.uid, false);
+              return;
+            }
+          }
+        }
+
+        for (const hit of hits) {
+          const meta = buscarHitMeta(hit.object);
+          if (meta && meta.kind === 'lane' && meta.jugadorIndice === 0 && meta.carril !== undefined) {
+            cb.onDesplegarEnCarril?.(meta.carril);
+            return;
+          }
+        }
+      }
+
       for (const hit of hits) {
         const meta = buscarHitMeta(hit.object);
         if (!meta) continue;
-        const cb = callbacksRef.current;
         if (meta.kind === 'castle' && meta.jugadorIndice === 1) {
           cb.onClickPuebloRival();
           return;
@@ -1874,12 +1921,12 @@ export const Arena3D: React.FC<Arena3DProps> = (props) => {
         controls.minAzimuthAngle = -Infinity;
         controls.maxAzimuthAngle = Infinity;
         if (!af.returning) {
-          camera.position.x = THREE.MathUtils.damp(camera.position.x, af.goalPos.x, 5.2, dt);
-          camera.position.y = THREE.MathUtils.damp(camera.position.y, af.goalPos.y, 5.2, dt);
-          camera.position.z = THREE.MathUtils.damp(camera.position.z, af.goalPos.z, 5.2, dt);
-          controls.target.x = THREE.MathUtils.damp(controls.target.x, af.goalTarget.x, 5.8, dt);
-          controls.target.y = THREE.MathUtils.damp(controls.target.y, af.goalTarget.y, 5.8, dt);
-          controls.target.z = THREE.MathUtils.damp(controls.target.z, af.goalTarget.z, 5.8, dt);
+          camera.position.x = THREE.MathUtils.damp(camera.position.x, af.goalPos.x, 2.6, dt);
+          camera.position.y = THREE.MathUtils.damp(camera.position.y, af.goalPos.y, 2.6, dt);
+          camera.position.z = THREE.MathUtils.damp(camera.position.z, af.goalPos.z, 2.6, dt);
+          controls.target.x = THREE.MathUtils.damp(controls.target.x, af.goalTarget.x, 2.8, dt);
+          controls.target.y = THREE.MathUtils.damp(controls.target.y, af.goalTarget.y, 2.8, dt);
+          controls.target.z = THREE.MathUtils.damp(controls.target.z, af.goalTarget.z, 2.8, dt);
           if (nowMs >= af.holdUntilMs) {
             af.returning = true;
           }
@@ -1887,12 +1934,12 @@ export const Arena3D: React.FC<Arena3DProps> = (props) => {
           const base = PRESETS_CAMARA[presetRef.current];
           _camRetPos.set(base.pos[0], base.pos[1], base.pos[2]);
           _camRetTarget.set(base.target[0], base.target[1], base.target[2]);
-          camera.position.x = THREE.MathUtils.damp(camera.position.x, _camRetPos.x, 3.8, dt);
-          camera.position.y = THREE.MathUtils.damp(camera.position.y, _camRetPos.y, 3.8, dt);
-          camera.position.z = THREE.MathUtils.damp(camera.position.z, _camRetPos.z, 3.8, dt);
-          controls.target.x = THREE.MathUtils.damp(controls.target.x, _camRetTarget.x, 4.2, dt);
-          controls.target.y = THREE.MathUtils.damp(controls.target.y, _camRetTarget.y, 4.2, dt);
-          controls.target.z = THREE.MathUtils.damp(controls.target.z, _camRetTarget.z, 4.2, dt);
+          camera.position.x = THREE.MathUtils.damp(camera.position.x, _camRetPos.x, 2.1, dt);
+          camera.position.y = THREE.MathUtils.damp(camera.position.y, _camRetPos.y, 2.1, dt);
+          camera.position.z = THREE.MathUtils.damp(camera.position.z, _camRetPos.z, 2.1, dt);
+          controls.target.x = THREE.MathUtils.damp(controls.target.x, _camRetTarget.x, 2.3, dt);
+          controls.target.y = THREE.MathUtils.damp(controls.target.y, _camRetTarget.y, 2.3, dt);
+          controls.target.z = THREE.MathUtils.damp(controls.target.z, _camRetTarget.z, 2.3, dt);
           if (camera.position.distanceTo(_camRetPos) < 0.09 && controls.target.distanceTo(_camRetTarget) < 0.09) {
             actionFocusRef.current = null;
             controls.minAzimuthAngle = -1.1;
@@ -1908,8 +1955,8 @@ export const Arena3D: React.FC<Arena3DProps> = (props) => {
           controls.maxAzimuthAngle = 1.1;
         }
         if (camTransitionRef.current.active) {
-          camera.position.lerp(camTransitionRef.current.goalPos, Math.min(1, dt * 6.5));
-          controls.target.lerp(camTransitionRef.current.goalTarget, Math.min(1, dt * 6.5));
+          camera.position.lerp(camTransitionRef.current.goalPos, Math.min(1, dt * 3.2));
+          controls.target.lerp(camTransitionRef.current.goalTarget, Math.min(1, dt * 3.2));
           if (
             camera.position.distanceTo(camTransitionRef.current.goalPos) < 0.06 &&
             controls.target.distanceTo(camTransitionRef.current.goalTarget) < 0.06
@@ -1919,22 +1966,22 @@ export const Arena3D: React.FC<Arena3DProps> = (props) => {
         }
       }
       // Acercamiento sutil de FOV durante la cámara lenta del impacto
-      const targetFov = isSlowMo ? 39.2 : 44;
+      const targetFov = isSlowMo ? 41.2 : 44;
       if (Math.abs(camera.fov - targetFov) > 0.05) {
-        camera.fov = THREE.MathUtils.damp(camera.fov, targetFov, 7.5, dt);
+        camera.fov = THREE.MathUtils.damp(camera.fov, targetFov, 4.2, dt);
         camera.updateProjectionMatrix();
       }
       controls.update();
 
-      // Pequeño punch de cámara al impactar golpe cuerpo a cuerpo
+      // Pequeño punch de cámara suave al impactar golpe cuerpo a cuerpo
       if (cameraPunchRef.current) {
         const elapsed = (nowMs - cameraPunchRef.current.startedAt) / 260;
         if (elapsed >= 1) {
           cameraPunchRef.current = null;
         } else {
-          const amp = (1 - elapsed) * cameraPunchRef.current.strength;
-          camera.position.x += Math.sin(nowMs * 0.09) * amp;
-          camera.position.y += Math.cos(nowMs * 0.11) * amp * 0.65;
+          const amp = (1 - elapsed) * cameraPunchRef.current.strength * 0.55;
+          camera.position.x += Math.sin(nowMs * 0.07) * amp;
+          camera.position.y += Math.cos(nowMs * 0.09) * amp * 0.55;
         }
       }
 
@@ -1992,7 +2039,20 @@ export const Arena3D: React.FC<Arena3DProps> = (props) => {
             obj.scale.x = 0.94 + Math.cos(t * 9 + obj.id) * 0.12;
           }
           if (obj.name === 'altar_rune_ring') {
-            obj.rotation.z += dt * 0.32;
+            if (obj instanceof THREE.Group) {
+              obj.rotation.x += dt * 0.24;
+            } else {
+              obj.rotation.z += dt * 0.32;
+            }
+          }
+          if (obj.name === 'altar_rune_ring_tilt') {
+            obj.rotation.y += dt * 0.26;
+            obj.rotation.z += dt * 0.14;
+          }
+          if (obj.name === 'altar_core_pulse') {
+            const s = 1 + Math.sin(t * 1.9 + obj.id) * 0.055;
+            obj.scale.setScalar(s);
+            obj.rotation.y += dt * 0.35;
           }
           if (obj.name === 'astro_inner') {
             obj.rotation.x += dt * 0.35;
@@ -2004,6 +2064,70 @@ export const Arena3D: React.FC<Arena3DProps> = (props) => {
           if (obj.userData.skyIsland) {
             obj.position.y = obj.userData.baseY + Math.sin(t * 0.6 + obj.userData.phaseOffset) * 0.45;
             obj.rotation.y += dt * 0.08;
+          }
+          if (partOn && obj.name === 'life_butterfly') {
+            const po = Number(obj.userData.phaseOffset ?? 0);
+            const sp = Number(obj.userData.speed ?? 0.3);
+            const dir = Number(obj.userData.dir ?? 1);
+            const ang = t * sp * dir + po;
+            const nx = Math.sin(ang) * Number(obj.userData.rx ?? 6);
+            const nz = Math.sin(ang * 2) * Number(obj.userData.rz ?? 3);
+            const dx = Math.cos(ang) * sp * dir * Number(obj.userData.rx ?? 6);
+            const dz = Math.cos(ang * 2) * 2 * sp * dir * Number(obj.userData.rz ?? 3);
+            obj.position.set(nx, Number(obj.userData.baseY ?? 2) + Math.sin(t * 2.2 + po) * 0.32, nz);
+            obj.rotation.y = Math.atan2(dx, dz);
+          }
+          if (partOn && obj.name === 'bf_wing_l') {
+            obj.rotation.z = Math.sin(t * 16 + obj.id) * 0.85;
+          }
+          if (partOn && obj.name === 'bf_wing_r') {
+            obj.rotation.z = -Math.sin(t * 16 + obj.id) * 0.85;
+          }
+          if (obj.name === 'life_lotus') {
+            const po = Number(obj.userData.phaseOffset ?? 0);
+            obj.position.x -= dt * Number(obj.userData.speed ?? 0.25);
+            if (obj.position.x < -7.6) obj.position.x = 7.6;
+            obj.position.y = 0.045 + Math.sin(t * 1.9 + po) * 0.015;
+            obj.position.z = Number(obj.userData.baseZ ?? 0) + Math.sin(t * 0.9 + po) * 0.06;
+            obj.rotation.y += dt * 0.15;
+          }
+          if (obj.name === 'life_ripple' && obj instanceof THREE.Mesh) {
+            const po = Number(obj.userData.phaseOffset ?? 0);
+            const cycle = (t * 0.48 + po) % 1;
+            const sc = 0.55 + cycle * 2.2;
+            obj.scale.setScalar(sc);
+            (obj.material as THREE.MeshBasicMaterial).opacity = (1 - cycle) * 0.38;
+          }
+          if (obj.name === 'life_banner_cloth') {
+            const po = Number(obj.userData.phaseOffset ?? 0);
+            obj.rotation.y = Math.sin(t * 2.8 + po) * 0.24;
+            obj.rotation.z = Math.cos(t * 1.9 + po) * 0.06;
+          }
+          if (obj.name === 'life_lantern') {
+            const po = Number(obj.userData.phaseOffset ?? 0);
+            obj.position.y = Number(obj.userData.baseY ?? 2.8) + Math.sin(t * 1.15 + po) * 0.26;
+            obj.rotation.y += dt * 0.22;
+          }
+          if (obj.name === 'life_cloud') {
+            obj.position.x += dt * Number(obj.userData.speed ?? 0.25);
+            if (obj.position.x > 28) obj.position.x = -28;
+            obj.position.y =
+              Number(obj.userData.baseY ?? 11) +
+              Math.sin(t * 0.25 + Number(obj.userData.phaseOffset ?? 0)) * 0.35;
+          }
+          if (partOn && obj.name === 'life_fireflies' && obj instanceof THREE.Points) {
+            obj.visible = true;
+            obj.rotation.y += dt * 0.045;
+            const arr = obj.geometry.attributes.position.array as Float32Array;
+            for (let i = 1; i < arr.length; i += 3) {
+              arr[i] += Math.sin(t * 1.6 + i) * dt * 0.24;
+              if (arr[i] < 0.35) arr[i] = 0.35;
+              if (arr[i] > 3.6) arr[i] = 0.65;
+            }
+            obj.geometry.attributes.position.needsUpdate = true;
+            (obj.material as THREE.PointsMaterial).opacity = 0.62 + Math.sin(t * 2.8) * 0.25;
+          } else if (!partOn && obj.name === 'life_fireflies') {
+            obj.visible = false;
           }
         });
       }
@@ -2023,6 +2147,9 @@ export const Arena3D: React.FC<Arena3DProps> = (props) => {
           if (obj.name === 'crystal_ring') {
             obj.rotation.z += dt * 1.1;
             obj.position.y = 5.88 + Math.sin(t * 2.4) * 0.14;
+          }
+          if (obj.name === 'castle_cosmic_ring') {
+            obj.rotation.z += dt * 0.22;
           }
           if (obj.name === 'castle_active_gem_ring') {
             const gs = 1 + Math.sin(t * 3.8) * 0.12;
@@ -2058,20 +2185,36 @@ export const Arena3D: React.FC<Arena3DProps> = (props) => {
           }
           if (obj.name === 'legendary_body') {
             const po = Number(obj.userData.phaseOffset ?? 0);
-            obj.scale.y = 1 + Math.sin(t * 1.15 + po) * 0.044;
-            obj.scale.x = 1 - Math.sin(t * 1.15 + po) * 0.015;
+            obj.scale.y = 1 + Math.sin(t * 1.45 + po) * 0.055;
+            obj.scale.x = 1 - Math.sin(t * 1.45 + po) * 0.018;
+            obj.position.y = 0.26 + Math.sin(t * 1.3 + po) * 0.035;
+          }
+          if (obj.name === 'legendary_head') {
+            const po = Number(obj.userData.phaseOffset ?? 0);
+            obj.rotation.x = 0.08 + Math.sin(t * 1.1 + po) * 0.09;
+            obj.rotation.y = Math.sin(t * 0.72 + po) * 0.14;
           }
           if (obj.name === 'legendary_tail') {
-            obj.rotation.z = -1.15 + Math.sin(t * 0.95 + (obj.userData.phaseOffset ?? 0)) * 0.095;
+            const po = Number(obj.userData.phaseOffset ?? 0);
+            obj.rotation.z = -1.05 + Math.sin(t * 2.1 + po) * 0.22;
+            obj.rotation.x = 0.68 + Math.cos(t * 1.5 + po) * 0.12;
+          }
+          if (obj.name === 'legendary_wings') {
+            const po = Number(obj.userData.phaseOffset ?? 0);
+            obj.rotation.z = Math.sin(t * 1.9 + po) * 0.14;
           }
           if ((obj.name === 'ear_l' || obj.name === 'ear_r') && typeof obj.userData.baseRotZ === 'number') {
-            const twitchPhase = Math.sin(t * 0.85 + (obj.name === 'ear_l' ? 0 : 1.7));
-            const twitch = twitchPhase > 0.92 ? Math.sin(t * 28) * 0.12 : 0;
+            const twitchPhase = Math.sin(t * 1.15 + (obj.name === 'ear_l' ? 0 : 1.7));
+            const twitch = twitchPhase > 0.85 ? Math.sin(t * 30) * 0.16 : 0;
             obj.rotation.z = obj.userData.baseRotZ + twitch;
           }
           if (obj.name === 'legendary_aura') {
-            obj.rotation.z += dt * 0.3;
-            obj.position.y = 1.38 + Math.sin(t * 1.25) * 0.08;
+            obj.rotation.z += dt * 0.62;
+            obj.position.y = 1.58 + Math.sin(t * 1.7) * 0.14;
+          }
+          if (obj.name === 'legendary_outer_ring') {
+            obj.rotation.y += dt * 0.5;
+            obj.rotation.x = Math.PI * 0.36 + Math.sin(t * 1.2) * 0.14;
           }
           if (obj.userData.pulse && obj instanceof THREE.Mesh) {
             const s = 1 + Math.sin(t * 4.5) * 0.07;
@@ -3102,6 +3245,10 @@ export const Arena3D: React.FC<Arena3DProps> = (props) => {
       decor.add(isl);
     });
 
+    // Vida ambiental del tablero: mariposas/aves astrales, lotos, ondas, estandartes, linternas, flores, nubes y luciérnagas
+    const arenaLife = buildArenaLife(diaDecor);
+    decor.add(arenaLife);
+
     // Sol majestuoso (Día) o Luna creciente (Noche) reemplazando la antigua estrella gigante del horizonte
     const celestial = buildPhaseCelestialBody(diaDecor);
     celestial.position.set(0, diaDecor ? 9.2 : 8.6, -25.5);
@@ -3169,13 +3316,9 @@ export const Arena3D: React.FC<Arena3DProps> = (props) => {
     const sinDefRival = sinDefensasOperativas(rival);
 
     const atacanteActivo =
-      modo.tipo === 'ATACAR'
-        ? humano.soldados.find((s) => s.uid === modo.uidAtacante) ??
-          humano.defensas.find((d) => d.uid === modo.uidAtacante && d.id === 'catapulta') ??
-          null
-        : modo.tipo === 'DIVIDIR_GEMELOS'
-          ? humano.soldados.find((s) => s.uid === modo.uidAtacante) ?? null
-          : null;
+      modo.tipo === 'ATACAR' || modo.tipo === 'DIVIDIR_GEMELOS'
+        ? humano.soldados.find((s) => s.uid === modo.uidAtacante) ?? null
+        : null;
 
     const renderSide = (j: EstadoJugador, idx: 0 | 1) => {
       const esSolar = NATURALEZA_LIDER[j.lider] === 'Día';
@@ -3187,23 +3330,7 @@ export const Arena3D: React.FC<Arena3DProps> = (props) => {
       // Orientación corregida: jugador (idx=0 en +Z) mira hacia -Z (Math.PI); rival (idx=1 en -Z) mira hacia +Z (0)
       const faceCenterRotY = idx === 0 ? Math.PI : 0;
 
-      // Legendario 3D DURMIENDO elevado sobre su altar griego monumental (y=0.76 sobre tope y=0.75, sin Z-fighting)
-      const legendary = buildLegendaryGuardian(esSolar, mats);
-      if (idx === 0) {
-        legendary.position.set(-10.55, 0.76, 0);
-        legendary.rotation.y = Math.PI * 0.45;
-      } else {
-        legendary.position.set(10.55, 0.76, 0);
-        legendary.rotation.y = -Math.PI * 0.55;
-      }
-      legendary.traverse((ch) => {
-        if (ch.name === 'legendary_body' || ch.name === 'legendary_tail') {
-          ch.userData.phaseOffset = idx * 1.9;
-        }
-      });
-      group.add(legendary);
-
-      // Estado físico de las 4 joyas en la fachada gótica del castillo
+      // Estado físico de las 4 joyas en la fachada griega del castillo
       const tipoJ = tipoJoyaActual(estado);
       const jewels: CastleJewelState[] = (
         ['Aries', 'Tauro', 'Cáncer', 'Leo'] as NombreTalisman[]
@@ -3215,11 +3342,23 @@ export const Arena3D: React.FC<Arena3DProps> = (props) => {
         return { nombre, estado: 'vacia' };
       });
 
-      // Castillo gótico central orientado hacia el río/campo de batalla
+      // Castillo-templo griego cósmico central orientado hacia el río/campo de batalla
       const castle = buildCastle(esSolar, mats, jewels);
       castle.position.set(0, 0, castleZ);
       castle.rotation.y = faceCenterRotY;
       castle.userData.hitMeta = { kind: 'castle', jugadorIndice: idx } satisfies HitMeta;
+
+      // Legendario 3D reposando en la terraza sagrada cósmica encima del castillo
+      const legendary = buildLegendaryGuardian(esSolar, mats);
+      legendary.position.set(0, 2.86, 0);
+      legendary.scale.setScalar(0.72);
+      legendary.traverse((ch) => {
+        if (ch.name === 'legendary_body' || ch.name === 'legendary_tail') {
+          ch.userData.phaseOffset = idx * 1.9;
+        }
+      });
+      castle.add(legendary);
+
       castlesRef.current[idx] = castle;
       group.add(castle);
 
@@ -3304,6 +3443,7 @@ export const Arena3D: React.FC<Arena3DProps> = (props) => {
             idx === 1 &&
             ((modo.tipo === 'ATACAR' && !inutil && enRangoCarril) ||
               modo.tipo === 'ARIETE' ||
+              (modo.tipo === 'CATAPULTA' && !inutil) ||
               (modo.tipo === 'DIVIDIR_GEMELOS' && !inutil && !esPrimeroGemelos && enRangoCarril));
           const esObjetivoAliado =
             idx === 0 &&
@@ -3519,20 +3659,29 @@ export const Arena3D: React.FC<Arena3DProps> = (props) => {
           const seleccionado =
             idx === 0 &&
             ((modo.tipo === 'ATACAR' && modo.uidAtacante === sol.uid) ||
-              (modo.tipo === 'DIVIDIR_GEMELOS' && modo.uidAtacante === sol.uid));
+              (modo.tipo === 'DIVIDIR_GEMELOS' && modo.uidAtacante === sol.uid) ||
+              (modo.tipo === 'ESTOCADA_PERFORANTE' && modo.uidAtacante === sol.uid) ||
+              (modo.tipo === 'ATRAER' && modo.uidGuardian === sol.uid));
           const atacablePropio =
             idx === 0 && esMiTurno && modo.tipo === 'NINGUNO' && puedeAtacar(estado, humano, sol);
           const esObjetivoHada =
             idx === 1 && modo.tipo === 'HADA' && targetsHadaRival.some((t) => t.uid === sol.uid);
           const esElegidoHada = idx === 1 && modo.tipo === 'HADA' && modo.elegidos.includes(sol.uid);
           const esPrimeroGemelos =
-            idx === 1 && modo.tipo === 'DIVIDIR_GEMELOS' && modo.primerObjetivoUid === sol.uid;
+            idx === 1 &&
+            ((modo.tipo === 'DIVIDIR_GEMELOS' && modo.primerObjetivoUid === sol.uid) ||
+              (modo.tipo === 'ESTOCADA_PERFORANTE' && modo.elegidos.includes(sol.uid)));
           const enRangoCarril =
             !atacanteActivo || puedeAtacarObjetivoPorCarril(atacanteActivo, rival, sol.uid);
           const esObjetivoAtaque =
             idx === 1 &&
             ((modo.tipo === 'ATACAR' && enRangoCarril) ||
               (modo.tipo === 'SOPOR' && sol.turnosDormido === 0) ||
+              (modo.tipo === 'ATRAER' && sol.turnosDormido === 0 && !sol.atacoEstaRonda) ||
+              (modo.tipo === 'ESTOCADA_PERFORANTE' &&
+                !esPrimeroGemelos &&
+                !esVoladora(sol.id) &&
+                (modo.carril === undefined || sol.carril === modo.carril)) ||
               (modo.tipo === 'HADA_SOPOR' && modo.opcion === 'dormir_enemigo' && sol.turnosDormido === 0) ||
               (modo.tipo === 'DIVIDIR_GEMELOS' && !esPrimeroGemelos && enRangoCarril));
           const esObjetivoCubrir =
@@ -3742,7 +3891,7 @@ export const Arena3D: React.FC<Arena3DProps> = (props) => {
       const def = CARTAS[modo.idCarta];
       const esCartaAerea = def.tipo !== 'defensa' && esVoladora(modo.idCarta);
       const maxCupo = esCartaAerea ? REGLAS.maxVoladoresPorCarril : REGLAS.maxTerrestresPorCarril;
-      const padZ = def.tipo === 'defensa' ? 4.75 : esCartaAerea ? 2.15 : 2.85;
+      const padZ = def.tipo === 'defensa' ? 4.75 : esCartaAerea ? 1.9 : 2.85;
       ([0, 1, 2] as Carril[]).forEach((c) => {
         const px = LANES_X[c];
         const ocupado =
@@ -3752,12 +3901,24 @@ export const Arena3D: React.FC<Arena3DProps> = (props) => {
         const libre =
           def.tipo === 'defensa' ? true : cupoLibreEnCarril(humano, modo.idCarta, c);
         const padGroup = new THREE.Group();
-        padGroup.position.set(px, esCartaAerea ? 0.35 : 0.06, padZ);
+        padGroup.position.set(px, esCartaAerea ? 0.65 : 0.06, padZ);
         padGroup.userData.hitMeta = {
           kind: 'lane',
           jugadorIndice: 0,
           carril: c,
         } satisfies HitMeta;
+
+        // Caja proxy invisible ampliada para garantizar toques precisos en carriles aéreos y terrestres
+        const proxyHit = new THREE.Mesh(
+          new THREE.BoxGeometry(3.05, 1.15, 2.75),
+          new THREE.MeshBasicMaterial({
+            transparent: true,
+            opacity: 0,
+            depthWrite: false,
+          })
+        );
+        proxyHit.position.y = esCartaAerea ? 0.25 : 0.45;
+        padGroup.add(proxyHit);
 
         const baseColor = !libre
           ? 0xef4444
@@ -3775,28 +3936,28 @@ export const Arena3D: React.FC<Arena3DProps> = (props) => {
               : 0xfef08a;
 
         const padBase = new THREE.Mesh(
-          new THREE.BoxGeometry(2.3, 0.09, 1.85),
+          new THREE.BoxGeometry(2.5, 0.1, 2.0),
           new THREE.MeshBasicMaterial({
             color: baseColor,
             transparent: true,
-            opacity: libre ? 0.34 : 0.16,
+            opacity: libre ? (esCartaAerea ? 0.42 : 0.34) : 0.16,
             depthWrite: false,
           })
         );
         padGroup.add(padBase);
 
         const padBorder = new THREE.Mesh(
-          new THREE.RingGeometry(0.95, 1.15, 28),
+          new THREE.RingGeometry(0.98, 1.2, 28),
           new THREE.MeshBasicMaterial({
             color: borderColor,
             transparent: true,
-            opacity: libre ? 0.92 : 0.45,
+            opacity: libre ? 0.94 : 0.45,
             side: THREE.DoubleSide,
             depthWrite: false,
           })
         );
         padBorder.rotation.x = -Math.PI / 2;
-        padBorder.position.y = 0.05;
+        padBorder.position.y = 0.06;
         padBorder.userData.pulse = libre;
         padGroup.add(padBorder);
 
@@ -3804,13 +3965,15 @@ export const Arena3D: React.FC<Arena3DProps> = (props) => {
         const tagTexto =
           def.tipo === 'defensa'
             ? tagBase
-            : `${tagBase} ${ocupado}/${maxCupo}`;
+            : esCartaAerea
+              ? `AIRE · ${tagBase} ${ocupado}/${maxCupo}`
+              : `${tagBase} ${ocupado}/${maxCupo}`;
         const lbl = buildDamageNumberSprite(
           tagTexto,
           !libre ? '#fca5a5' : def.tipo === 'defensa' ? '#93c5fd' : esCartaAerea ? '#67e8f9' : '#fef08a'
         );
-        lbl.scale.set(1.75, 0.72, 1);
-        lbl.position.y = 0.95;
+        lbl.scale.set(esCartaAerea ? 2.15 : 1.75, 0.72, 1);
+        lbl.position.y = esCartaAerea ? 1.15 : 0.95;
         padGroup.add(lbl);
 
         group.add(padGroup);
@@ -4178,11 +4341,9 @@ export const Arena3D: React.FC<Arena3DProps> = (props) => {
         </div>
       )}
 
-      {/* Guía de turno compacta arriba + menú compacto desplegable de cámara */}
-      <div className="absolute top-2 left-2 right-2 sm:top-2.5 sm:left-2.5 sm:right-2.5 z-20 pointer-events-none flex items-start justify-between gap-1.5">
-        <div className="pointer-events-auto max-w-[calc(100%-64px)] sm:max-w-[65%] rounded-lg border border-[#e2c680]/35 bg-[#0d152a]/92 px-2 py-1 sm:px-2.5 sm:py-1 text-[10px] sm:text-[11px] leading-snug font-medium text-[#f8f5ec] shadow">
-          {textoGuia}
-        </div>
+      {/* Guía fusionada en la barra superior-izquierda; aquí solo se ancla el menú de cámara y el banner KO */}
+      <div className="sr-only" aria-live="polite">{textoGuia}</div>
+      <div className="absolute top-2 left-2 right-2 sm:top-2.5 sm:left-2.5 sm:right-2.5 z-20 pointer-events-none flex items-start justify-end gap-1.5">
 
         {/* Banner compacto de eliminación: muestra exactamente qué carta mató a cuál */}
         {ultimoKO && (
@@ -4298,42 +4459,45 @@ export const Arena3D: React.FC<Arena3DProps> = (props) => {
         </div>
       </div>
 
-      {/* Semicírculos compactos de horas (borde izquierdo) con botón Pasar ENTRE ambas horas */}
-      <div className="absolute left-0 top-1/2 -translate-y-1/2 z-10 flex flex-col items-start gap-1.5 pointer-events-none">
+      {/* Cápsula fusionada de Horas + botón Pasar en el borde izquierdo */}
+      <div
+        className="absolute left-0 top-1/2 -translate-y-1/2 z-10 flex flex-col items-stretch overflow-hidden rounded-r-2xl border border-l-0 border-[#e2c680]/55 bg-[#0b1226]/94 shadow-[0_8px_22px_rgba(0,0,0,0.62)] pointer-events-auto"
+        aria-label="Horas disponibles y pasar turno"
+      >
         <div
-          className="w-11 h-13 rounded-r-full border border-l-0 border-[#93c5fd]/55 bg-[#101830]/92 flex flex-col items-center justify-center pr-1 shadow-lg"
+          className={`px-2.5 py-1.5 flex flex-col items-center justify-center leading-none border-b border-white/12 transition-colors ${
+            estado.activo === 1 && estado.subfase === 'JUGANDO'
+              ? 'bg-[#3d1518]/90 text-[#ffe9e0]'
+              : 'bg-transparent text-[#93c5fd]'
+          }`}
           title={`Horas rival: ${rival.horas}`}
         >
-          <span className="text-[9px] text-[#93c5fd] font-bold leading-none">Rival</span>
-          <span className="text-[14px] font-bold text-[#f8f5ec] tabular-nums leading-tight">
+          <span className="text-[8px] font-bold uppercase tracking-wider opacity-80">Rival</span>
+          <span className="text-[13px] font-extrabold tabular-nums mt-0.5">
             {rival.horas}h
           </span>
         </div>
 
-        {esMiTurno ? (
-          <button
-            type="button"
-            onClick={onPasarTurno}
-            className="pointer-events-auto px-2 py-1 rounded-r-xl border border-l-0 border-[#f5c451]/90 bg-gradient-to-r from-[#3d2c12] to-[#593a12] hover:from-[#e5b34c] hover:to-[#c99228] hover:text-[#171209] font-display text-[10px] font-extrabold tracking-wide text-[#ffe59e] shadow-[0_4px_14px_rgba(0,0,0,0.68)] transition-colors cursor-pointer"
-            title="Pasar turno"
-          >
-            Pasar
-          </button>
-        ) : (
-          <div
-            className="px-2 py-0.5 rounded-r-lg border border-l-0 border-white/15 bg-[#101830]/75 text-[9px] font-semibold text-white/50"
-            aria-hidden="true"
-          >
-            ···
-          </div>
-        )}
+        <button
+          type="button"
+          disabled={!esMiTurno}
+          onClick={onPasarTurno}
+          className="px-2.5 py-1.5 text-[9.5px] font-display font-extrabold tracking-wide whitespace-nowrap border-b border-white/12 bg-gradient-to-r from-[#3d2c12] to-[#593a12] hover:from-[#e5b34c] hover:to-[#c99228] hover:text-[#171209] text-[#ffe59e] disabled:bg-[#101830]/60 disabled:from-transparent disabled:to-transparent disabled:text-white/40 transition-colors cursor-pointer disabled:cursor-default"
+          title={esMiTurno ? 'Pasar turno' : 'Esperando al rival'}
+        >
+          {esMiTurno ? 'Pasar' : '···'}
+        </button>
 
         <div
-          className="w-11 h-13 rounded-r-full border border-l-0 border-[#fbbf24]/65 bg-[#101830]/92 flex flex-col items-center justify-center pr-1 shadow-lg"
+          className={`px-2.5 py-1.5 flex flex-col items-center justify-center leading-none transition-colors ${
+            esMiTurno
+              ? 'bg-[#1f2937]/90 text-[#fde68a]'
+              : 'bg-transparent text-[#fff3d1]/80'
+          }`}
           title={`Tus horas: ${humano.horas}`}
         >
-          <span className="text-[9px] text-[#fbbf24] font-bold leading-none">TÚ</span>
-          <span className="text-[14px] font-bold text-[#fff3d1] tabular-nums leading-tight">
+          <span className="text-[8px] font-bold uppercase tracking-wider text-[#fbbf24]">TÚ</span>
+          <span className="text-[13px] font-extrabold tabular-nums mt-0.5">
             {humano.horas}h
           </span>
         </div>
@@ -4369,15 +4533,15 @@ export const Arena3D: React.FC<Arena3DProps> = (props) => {
       {(() => {
         const selUnidad =
           esMiTurno && modo.tipo === 'ATACAR'
-            ? humano.soldados.find((s) => s.uid === modo.uidAtacante) ??
-              humano.defensas.find((d) => d.uid === modo.uidAtacante && d.id === 'catapulta') ??
-              null
+            ? humano.soldados.find((s) => s.uid === modo.uidAtacante) ?? null
             : null;
         const tieneAccionesUnidad = Boolean(
           puedeAtacarPueblo ||
             puedeInvocarHadaSeleccionado ||
             puedeCurarHadaSeleccionado ||
             puedeDividirGemelosSeleccionado ||
+            puedeEstocadaSeleccionado ||
+            puedeAtraerSeleccionado ||
             puedeUnirGemelosSeleccionado ||
             puedeCubrirSeleccionado ||
             (selUnidad && (selUnidad.cubriendoUid || selUnidad.prestandoEscudoUid)) ||
@@ -4481,6 +4645,28 @@ export const Arena3D: React.FC<Arena3DProps> = (props) => {
                 >
                   <Sparkles className="w-3 h-3" />
                   <span>Lluvia 2</span>
+                </button>
+              )}
+              {puedeEstocadaSeleccionado && onIniciarEstocada && (
+                <button
+                  type="button"
+                  onClick={onIniciarEstocada}
+                  title="Estocada perforante (trascendido): 3 de daño al 1º y 2 de daño al 2º del mismo carril"
+                  className={`${btnBase} border-[#fde68a]/85 bg-gradient-to-b from-[#b45309] to-[#7c2d12] hover:brightness-115 text-[#fffbeb]`}
+                >
+                  <Swords className="w-3 h-3" />
+                  <span>Estocada 3+2</span>
+                </button>
+              )}
+              {puedeAtraerSeleccionado && onIniciarAtraer && (
+                <button
+                  type="button"
+                  onClick={onIniciarAtraer}
+                  title="Atraer (trascendido): obliga a un enemigo despierto a atacar a este Guardián"
+                  className={`${btnBase} border-[#7dd3fc]/85 bg-gradient-to-b from-[#0284c7] to-[#1e3a8a] hover:brightness-115 text-[#e0f2fe]`}
+                >
+                  <Shield className="w-3 h-3" />
+                  <span>Atraer</span>
                 </button>
               )}
               {puedeUnirGemelosSeleccionado && (
@@ -4671,8 +4857,12 @@ export const Arena3D: React.FC<Arena3DProps> = (props) => {
         );
       })()}
 
-      {/* Dos botones pequeños de bonos (ATQ / DEF) siempre visibles en la esquina inferior derecha del tablero */}
-      <div className="absolute bottom-2 right-2 z-20 flex items-center gap-1.5">
+      {/* Botones de bonos (ATQ / DEF) fusionados y pegados a la esquina inferior derecha */}
+      <div
+        role="group"
+        aria-label="Cartas de bono"
+        className="absolute bottom-0 right-0 z-20 inline-flex items-stretch overflow-hidden rounded-tl-xl border-t border-l border-[#e2c680]/60 bg-[#0b1224]/92 shadow-[-4px_-4px_18px_rgba(0,0,0,0.65)]"
+      >
         {modo.tipo === 'DESPLEGAR' ? (
           <>
             {CARTAS[modo.idCarta].tipo !== 'defensa' && (
@@ -4684,14 +4874,14 @@ export const Arena3D: React.FC<Arena3DProps> = (props) => {
                 }
                 onClick={() => onAjustarBonoPreDespliegue?.('aumento', 1)}
                 title="Añadir bono de ataque al desplegar"
-                className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg border text-[10px] font-extrabold shadow-[0_6px_16px_rgba(0,0,0,0.65)] transition-all cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed ${
+                className={`inline-flex items-center gap-1 px-2.5 py-1.5 text-[10.5px] font-extrabold transition-all cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed border-r border-white/15 ${
                   modo.bonosAtq > 0
-                    ? 'border-[#ffe394] bg-gradient-to-b from-[#b83714] to-[#5c1608] text-[#fff4d6]'
-                    : 'border-[#f6b85b]/80 bg-gradient-to-b from-[#8f2618] to-[#3d0d09] text-[#ffe7be] hover:brightness-115'
+                    ? 'bg-gradient-to-b from-[#b83714] to-[#5c1608] text-[#fff4d6]'
+                    : 'bg-gradient-to-b from-[#8f2618] to-[#3d0d09] text-[#ffe7be] hover:brightness-115'
                 }`}
               >
-                <Swords className="w-3 h-3 text-[#ffd47a]" />
-                <span>+{modo.bonosAtq}</span>
+                <Swords className="w-3.5 h-3.5 text-[#ffd47a]" />
+                <span className="tabular-nums">+{modo.bonosAtq}</span>
               </button>
             )}
             <button
@@ -4702,14 +4892,14 @@ export const Arena3D: React.FC<Arena3DProps> = (props) => {
               }
               onClick={() => onAjustarBonoPreDespliegue?.('proteccion', 1)}
               title="Añadir bono de escudo al desplegar"
-              className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg border text-[10px] font-extrabold shadow-[0_6px_16px_rgba(0,0,0,0.65)] transition-all cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed ${
+              className={`inline-flex items-center gap-1 px-2.5 py-1.5 text-[10.5px] font-extrabold transition-all cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed ${
                 modo.bonosDef > 0
-                  ? 'border-[#b0e8ff] bg-gradient-to-b from-[#1a679c] to-[#0a2d4f] text-[#e6f7ff]'
-                  : 'border-[#7dd3fc]/80 bg-gradient-to-b from-[#1a4c8a] to-[#0b1f40] text-[#dff4ff] hover:brightness-115'
+                  ? 'bg-gradient-to-b from-[#1a679c] to-[#0a2d4f] text-[#e6f7ff]'
+                  : 'bg-gradient-to-b from-[#1a4c8a] to-[#0b1f40] text-[#dff4ff] hover:brightness-115'
               }`}
             >
-              <Shield className="w-3 h-3 text-[#7dd3fc]" />
-              <span>+{modo.bonosDef}</span>
+              <Shield className="w-3.5 h-3.5 text-[#7dd3fc]" />
+              <span className="tabular-nums">+{modo.bonosDef}</span>
             </button>
           </>
         ) : (
@@ -4721,9 +4911,9 @@ export const Arena3D: React.FC<Arena3DProps> = (props) => {
                 if (tributosAtaque[0]) onSeleccionarTributo(tributosAtaque[0].indice);
               }}
               title="Usar bono de ataque en una unidad"
-              className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-[#f5b95b]/80 bg-gradient-to-b from-[#8f2618] to-[#3d0d09] hover:brightness-115 disabled:opacity-35 text-[10px] font-extrabold text-[#ffebd0] shadow-[0_6px_16px_rgba(0,0,0,0.65)] cursor-pointer disabled:cursor-not-allowed"
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 border-r border-white/15 bg-gradient-to-b from-[#8f2618] to-[#3d0d09] hover:brightness-115 disabled:opacity-35 text-[10.5px] font-extrabold text-[#ffebd0] cursor-pointer disabled:cursor-not-allowed"
             >
-              <Swords className="w-3 h-3 text-[#ffd26a]" />
+              <Swords className="w-3.5 h-3.5 text-[#ffd26a]" />
               <span className="tabular-nums">{tributosAtaque.length}</span>
             </button>
             <button
@@ -4733,9 +4923,9 @@ export const Arena3D: React.FC<Arena3DProps> = (props) => {
                 if (tributosDefensa[0]) onSeleccionarTributo(tributosDefensa[0].indice);
               }}
               title="Usar bono de escudo en una unidad"
-              className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-[#7dd3fc]/80 bg-gradient-to-b from-[#1a4e8c] to-[#0a2040] hover:brightness-115 disabled:opacity-35 text-[10px] font-extrabold text-[#e0f5ff] shadow-[0_6px_16px_rgba(0,0,0,0.65)] cursor-pointer disabled:cursor-not-allowed"
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-gradient-to-b from-[#1a4e8c] to-[#0a2040] hover:brightness-115 disabled:opacity-35 text-[10.5px] font-extrabold text-[#e0f5ff] cursor-pointer disabled:cursor-not-allowed"
             >
-              <Shield className="w-3 h-3 text-[#7dd3fc]" />
+              <Shield className="w-3.5 h-3.5 text-[#7dd3fc]" />
               <span className="tabular-nums">{tributosDefensa.length}</span>
             </button>
           </>

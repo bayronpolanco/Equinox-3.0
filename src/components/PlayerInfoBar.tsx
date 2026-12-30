@@ -28,6 +28,8 @@ interface PlayerInfoBarProps {
   onClickHabilidadPrestada?: () => void;
   onLongPressTalisman?: (nombre: NombreTalisman) => void;
   onAbrirPila?: (tipo: TipoPila) => void;
+  /** Mensaje de estado de turno fusionado en la parte superior izquierda (ej. "Tu turno: ..."). */
+  mensajeTurno?: string;
 }
 
 export const PlayerInfoBar: React.FC<PlayerInfoBarProps> = ({
@@ -40,10 +42,13 @@ export const PlayerInfoBar: React.FC<PlayerInfoBarProps> = ({
   onClickHabilidadPrestada,
   onLongPressTalisman,
   onAbrirPila,
+  mensajeTurno,
 }) => {
   const { pv: pvLider, ataque: atqLider } = estadisticasLiderActual(estado);
   const bonoFase = bonoFaseDeLider(estado, jugador);
-  const pvCastilloPct = Math.max(0, Math.min(100, (jugador.pv / REGLAS.pvPuebloInicial) * 100));
+  const totalSegs = REGLAS.pvPuebloInicial;
+  const pvActual = Math.max(0, Math.min(totalSegs, jugador.pv));
+  const pvCastilloPct = (pvActual / totalSegs) * 100;
   const atqCampoTotal = jugador.soldados.reduce(
     (sum, s) => sum + (s.cubriendoUid ? 0 : ataqueEfectivoDe(estado, jugador, s)),
     0
@@ -63,31 +68,34 @@ export const PlayerInfoBar: React.FC<PlayerInfoBarProps> = ({
   return (
     <section
       aria-label={`Barra de ${esHumano ? 'tu información' : 'información rival'}`}
-      className={`eq-info-bar eq-ornate-frame w-full shrink-0 rounded-xl px-2 py-0.5 flex flex-col md:flex-row md:items-center md:justify-between gap-1 md:gap-2 border ${acentoFase} ${
+      className={`eq-info-bar eq-ornate-frame w-full shrink-0 rounded-xl px-2 py-1 flex flex-col md:flex-row md:items-center md:justify-between gap-1 md:gap-2 border ${acentoFase} ${
         esHumano
           ? 'border-[#38bdf8]/55 bg-[#0a162e]/95'
           : 'border-[#fb7185]/55 bg-[#201020]/95'
       }`}
     >
-      {/* Izquierda: Miniatura en línea junto al nombre + Vida del castillo + Stats clave */}
-      <div className="flex items-center gap-1.5 min-w-0 flex-1">
+      {/* Izquierda: Retrato legendario ampliado + Identidad + Barra segmentada PV + Guía de turno */}
+      <div className="flex items-center gap-2 min-w-0 flex-1">
+        <span
+          className={`inline-block w-9 h-9 sm:w-11 sm:h-11 shrink-0 overflow-hidden rounded-xl border-2 shadow-md ${
+            jugador.lider === 'Kopos'
+              ? 'border-[#f5c451] shadow-[0_0_10px_rgba(245,196,81,0.35)]'
+              : 'border-[#7cc4ff] shadow-[0_0_10px_rgba(124,196,255,0.35)]'
+          }`}
+          title={`${jugador.lider} · Castillo ${jugador.pv}/${REGLAS.pvPuebloInicial} PV`}
+        >
+          <img
+            src={RETRATO_LIDER[jugador.lider]}
+            alt={jugador.lider}
+            referrerPolicy="no-referrer"
+            className="w-full h-full object-cover"
+          />
+        </span>
+
         <div className="min-w-0 flex-1">
-          {/* Fila 1: Identidad con miniatura compacta integrada + barra de vida del castillo */}
+          {/* Fila 1: Identidad + barra de vida segmentada por PV */}
           <div className="flex items-center gap-1.5 flex-wrap sm:flex-nowrap leading-none">
-            <div className="flex items-center gap-1.5 min-w-0 shrink-0">
-              <span
-                className={`inline-block w-5 h-5 shrink-0 overflow-hidden rounded-full ring-1 ${
-                  esHumano ? 'ring-[#38bdf8]/85' : 'ring-[#fb7185]/85'
-                }`}
-                title={`${jugador.lider} · Castillo ${jugador.pv}/${REGLAS.pvPuebloInicial} PV`}
-              >
-                <img
-                  src={RETRATO_LIDER[jugador.lider]}
-                  alt={jugador.lider}
-                  referrerPolicy="no-referrer"
-                  className="w-full h-full object-cover"
-                />
-              </span>
+            <div className="flex items-center gap-1 min-w-0 shrink-0">
               <span
                 className={`text-[9.5px] font-extrabold tracking-wider uppercase ${
                   esHumano ? 'text-[#7dd3fc]' : 'text-[#fda4af]'
@@ -96,7 +104,7 @@ export const PlayerInfoBar: React.FC<PlayerInfoBarProps> = ({
                 {esHumano ? 'TÚ' : 'Rival'}
               </span>
               <span aria-hidden="true" className="opacity-35 text-[9px]">·</span>
-              <span className="font-display text-[12.5px] sm:text-[13.5px] font-bold text-[#fff8e8] truncate">
+              <span className="font-display text-[13px] sm:text-[14.5px] font-bold text-[#fff8e8] truncate">
                 {jugador.lider}
               </span>
               {bonoFase > 0 && (
@@ -106,39 +114,73 @@ export const PlayerInfoBar: React.FC<PlayerInfoBarProps> = ({
               )}
             </div>
 
-            {/* Castillo PV prominente con barra visual compacta */}
+            {/* Castillo PV con barra segmentada premium (1 segmento = 1 PV, marcas cada 5) */}
             <div
-              className="flex items-center gap-1 min-w-[88px] max-w-[148px] flex-1"
+              className="flex items-center gap-1.5 min-w-[138px] max-w-[270px] flex-1"
               title={`Vida del castillo: ${jugador.pv} de ${REGLAS.pvPuebloInicial}`}
             >
-              <Castle
-                className={`w-2.5 h-2.5 shrink-0 ${
-                  esHumano ? 'text-[#4ade80]' : 'text-[#fb7185]'
+              <span
+                className={`inline-flex items-center justify-center w-5 h-5 rounded-md border shrink-0 ${
+                  esHumano
+                    ? 'border-[#4ade80]/55 bg-[#0a2a1c] text-[#86efac]'
+                    : 'border-[#fb7185]/55 bg-[#33101d] text-[#fda4af]'
                 }`}
-              />
-              <div className="flex-1 h-1.5 rounded-full bg-black/60 overflow-hidden border border-white/15">
-                <div
-                  className={`h-full transition-all duration-300 ${
-                    esHumano
-                      ? pvCastilloPct > 45
-                        ? 'bg-[#22c55e]'
-                        : pvCastilloPct > 25
-                          ? 'bg-[#eab308]'
-                          : 'bg-[#ef4444]'
-                      : pvCastilloPct > 45
-                        ? 'bg-[#f43f5e]'
-                        : 'bg-[#dc2626]'
-                  }`}
-                  style={{ width: `${pvCastilloPct}%` }}
-                />
+              >
+                <Castle className="w-3 h-3" />
+              </span>
+              <div
+                className={`relative flex-1 h-3.5 sm:h-4 flex items-stretch gap-[1.5px] p-[2px] rounded-md bg-gradient-to-b from-[#050814] to-[#11182c] border shadow-[inset_0_1px_3px_rgba(0,0,0,0.85)] ${
+                  jugador.lider === 'Kopos'
+                    ? 'border-[#f5c451]/60'
+                    : 'border-[#7cc4ff]/60'
+                }`}
+                role="progressbar"
+                aria-valuenow={pvActual}
+                aria-valuemin={0}
+                aria-valuemax={totalSegs}
+              >
+                {Array.from({ length: totalSegs }).map((_, i) => {
+                  const lleno = i < pvActual;
+                  const grupoFin = i > 0 && (i + 1) % 5 === 0 && i < totalSegs - 1;
+                  return (
+                    <span
+                      key={i}
+                      className={`relative flex-1 rounded-[1.5px] transition-all duration-200 overflow-hidden ${
+                        grupoFin ? 'mr-[2px]' : ''
+                      } ${
+                        lleno
+                          ? esHumano
+                            ? pvCastilloPct > 50
+                              ? 'bg-gradient-to-b from-[#86efac] via-[#22c55e] to-[#15803d] shadow-[0_0_4px_rgba(34,197,94,0.45)]'
+                              : pvCastilloPct > 25
+                                ? 'bg-gradient-to-b from-[#fef08a] via-[#eab308] to-[#a16207]'
+                                : 'bg-gradient-to-b from-[#fca5a5] via-[#ef4444] to-[#991b1b]'
+                            : pvCastilloPct > 50
+                              ? 'bg-gradient-to-b from-[#fda4af] via-[#f43f5e] to-[#9f1239] shadow-[0_0_4px_rgba(244,63,94,0.45)]'
+                              : 'bg-gradient-to-b from-[#fca5a5] via-[#dc2626] to-[#7f1d1d]'
+                          : 'bg-white/[0.06] border border-white/[0.04]'
+                      }`}
+                    >
+                      {lleno && (
+                        <span className="absolute inset-x-0 top-0 h-[38%] bg-white/30" />
+                      )}
+                    </span>
+                  );
+                })}
               </div>
-              <span className="text-[10.5px] font-extrabold tabular-nums text-[#fff9eb] whitespace-nowrap shrink-0">
-                {jugador.pv}/{REGLAS.pvPuebloInicial}
+              <span
+                className={`text-[10.5px] sm:text-[11px] font-extrabold tabular-nums whitespace-nowrap shrink-0 px-1.5 py-0.5 rounded border leading-none ${
+                  esHumano
+                    ? 'border-[#4ade80]/35 bg-[#082418]/90 text-[#dcfce7]'
+                    : 'border-[#fb7185]/35 bg-[#2e0e1a]/90 text-[#ffe4e6]'
+                }`}
+              >
+                {jugador.pv}/{totalSegs}
               </span>
             </div>
           </div>
 
-          {/* Fila 2: Estadísticas compactas de alto contraste */}
+          {/* Fila 2: Estadísticas compactas + guía de turno fusionada */}
           <div className="text-[9.5px] sm:text-[10px] text-[#dbe4f3] tabular-nums flex flex-wrap items-center gap-x-1.5 gap-y-0 mt-0.5 leading-tight">
             <span className="inline-flex items-center gap-0.5 font-bold text-[#ffcb6b]" title="Ataque total activo en campo">
               <Swords className="w-2.5 h-2.5" />
@@ -181,6 +223,14 @@ export const PlayerInfoBar: React.FC<PlayerInfoBarProps> = ({
               <>
                 <span aria-hidden="true" className="opacity-30">·</span>
                 <span className="font-semibold text-[#fde68a]">Mano {jugador.mano.length}</span>
+              </>
+            )}
+            {mensajeTurno && (
+              <>
+                <span aria-hidden="true" className="opacity-35 hidden sm:inline">·</span>
+                <span className="text-[#ffe28a] font-semibold truncate max-w-[320px] sm:max-w-[380px]">
+                  {mensajeTurno}
+                </span>
               </>
             )}
           </div>

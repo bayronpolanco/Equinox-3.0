@@ -902,6 +902,15 @@
       inset 0 0 14px rgba(59, 130, 246, 0.22),
       0 6px 18px rgba(30, 58, 138, 0.6);
   }
+
+  .eq-card-cat-mitica {
+    border-color: #fbbf24;
+    box-shadow:
+      inset 0 0 0 1px rgba(254, 243, 199, 0.58),
+      inset 0 0 16px rgba(245, 158, 11, 0.34),
+      0 0 14px rgba(168, 85, 247, 0.4),
+      0 6px 20px rgba(88, 28, 135, 0.65);
+  }
 }
 
 /* Difuminado suave sin bordes para edificios realistas del pueblo */

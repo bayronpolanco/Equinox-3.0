@@ -584,6 +584,8 @@ export function puedeUsarEspecial(
   switch (id) {
     case 'ariete':
       return rival.defensas.length > 0;
+    case 'catapulta':
+      return rival.defensas.some((d) => d.pv > 0);
     case 'intercambio':
       return jugador.mazo.length > 0 && jugador.mano.length >= 2;
     case 'despojo':
@@ -592,12 +594,205 @@ export function puedeUsarEspecial(
       return rival.soldados.some((s) => s.turnosDormido === 0);
     case 'trascender_carta':
       return jugador.soldados.some((s) => !s.trasciende);
+    case 'cometa':
+    case 'eclipse':
+      return jugador.soldados.length > 0;
     default:
       return false;
   }
 }
 
-/** Trueque Astral (1h): devuelve otra carta de la mano al mazo y roba la elegida del mazo. */
+/** Tira un dado para desempatar quién empieza el draft de defensas cuando ambos líderes son de la misma naturaleza. */
+export function tirarDadoDefensas(estado: EstadoPartida): { d0: number; d1: number; ganador: 0 | 1 } | null {
+  const draft = estado.draftDefensas;
+  if (estado.subfase !== 'ELEGIR_DEFENSAS' || !draft || !draft.dado || draft.dado.resuelto) {
+    return null;
+  }
+  let d0 = 1 + Math.floor(Math.random() * 6);
+  let d1 = 1 + Math.floor(Math.random() * 6);
+  while (d0 === d1) {
+    d0 = 1 + Math.floor(Math.random() * 6);
+    d1 = 1 + Math.floor(Math.random() * 6);
+  }
+  const ganador: 0 | 1 = d0 > d1 ? 0 : 1;
+  const otro: 0 | 1 = ganador === 0 ? 1 : 0;
+  draft.dado = { d0, d1, ganador, resuelto: true };
+  draft.primero = ganador;
+  draft.orden = [ganador, otro, otro, ganador, ganador, otro];
+  draft.paso = 0;
+  estado.primeroEnFase = ganador;
+  estado.activo = ganador;
+  registrar(
+    estado,
+    `Dado de defensas: Tú (${d0}) vs Rival (${d1}). Empieza ${estado.jugadores[ganador].nombre} (orden A B B A A B).`
+  );
+  return { d0, d1, ganador };
+}
+
+/** Coloca una Muralla o Torre de la reserva del jugador en turno durante el draft A B B A A B. */
+export function colocarDefensaDraft(
+  estado: EstadoPartida,
+  jugadorIdx: 0 | 1,
+  tipo: 'muralla' | 'torre',
+  carril: Carril
+): boolean {
+  const draft = estado.draftDefensas;
+  if (estado.subfase !== 'ELEGIR_DEFENSAS' || !draft) return false;
+  if (draft.dado && !draft.dado.resuelto) return false;
+  if (draft.paso >= draft.orden.length) return false;
+  if (draft.orden[draft.paso] !== jugadorIdx) return false;
+
+  const jugador = estado.jugadores[jugadorIdx];
+  if (jugador.defensas.some((d) => d.carril === carril)) return false;
+  if (draft.reservas[jugadorIdx][tipo] <= 0) return false;
+
+  draft.reservas[jugadorIdx][tipo] -= 1;
+  const unidad = crearUnidad(estado, jugador, tipo, { carril, animacion: 'entra' });
+  jugador.defensas.push(unidad);
+  draft.paso += 1;
+
+  const nombreTipo = tipo === 'muralla' ? 'Muralla' : 'Torre';
+  registrar(
+    estado,
+    `Defensas (${draft.paso}/6): ${jugador.nombre} coloca ${nombreTipo} en ${nombreCarril(carril)}.`
+  );
+
+  if (draft.paso < draft.orden.length) {
+    estado.activo = draft.orden[draft.paso];
+  } else {
+    registrar(estado, '¡Configuraciones de defensa listas! Comienza el reparto de cartas.');
+  }
+  return true;
+}
+
+/** Finaliza el draft de defensas y avanza a la elección de cartas iniciales. */
+export function avanzarTrasDraftDefensas(estado: EstadoPartida): boolean {
+  if (estado.subfase !== 'ELEGIR_DEFENSAS') return false;
+  const draft = estado.draftDefensas;
+  if (!draft || draft.paso < draft.orden.length) return false;
+  estado.draftDefensas = null;
+  estado.subfase = 'ELECCION_INICIAL';
+  estado.activo = estado.primeroEnFase;
+  return true;
+}
+
+/** Indica si se puede lanzar el hechizo Catapulta (requiere defensa rival operativa). */
+export function puedeUsarCatapulta(estado: EstadoPartida, jugador: EstadoJugador): boolean {
+  const rival = rivalDe(estado, jugador);
+  return (
+    estado.subfase === 'JUGANDO' &&
+    jugador.horas >= CARTAS.catapulta.coste &&
+    rival.defensas.some((d) => d.pv > 0)
+  );
+}
+
+/** Lanza el hechizo Catapulta: 3 de daño directo exclusivamente a una defensa rival operativa (ignora escudos y penalizaciones). */
+export function usarCatapulta(
+  estado: EstadoPartida,
+  jugador: EstadoJugador,
+  indiceMano: number,
+  uidDefensa?: string
+): boolean {
+  const rival = rivalDe(estado, jugador);
+  if (jugador.mano[indiceMano] !== 'catapulta' || !puedeUsarCatapulta(estado, jugador)) {
+    return false;
+  }
+
+  const objetivo = uidDefensa
+    ? rival.defensas.find((d) => d.uid === uidDefensa && d.pv > 0)
+    : [...rival.defensas]
+        .filter((d) => d.pv > 0)
+        .sort((a, b) => a.pv - b.pv)[0];
+  if (!objetivo) return false;
+
+  jugador.horas -= CARTAS.catapulta.coste;
+  jugador.descarte.push(jugador.mano.splice(indiceMano, 1)[0]);
+
+  if (objetivo.inmune) {
+    registrar(
+      estado,
+      `${jugador.nombre}: Catapulta impacta contra ${CARTAS[objetivo.id].nombre}, pero está inmune.`
+    );
+    emitirCambio(estado, objetivo, 'Inmune', 'escudo');
+  } else {
+    const antes = objetivo.pv;
+    objetivo.pv = Math.max(0, objetivo.pv - REGLAS.catapultaDanio);
+    const danioReal = antes - objetivo.pv;
+    objetivo.animacion = 'golpe';
+    emitirCambio(
+      estado,
+      objetivo,
+      objetivo.pv <= 0 ? `-${danioReal} Inútil` : `-${danioReal} Directo`,
+      'danio'
+    );
+    estado.contadorUid += 1;
+    estado.ataqueDirecto = {
+      uid: estado.contadorUid,
+      atacanteId: 'catapulta',
+      atacanteUid: `catapulta-spell-${estado.contadorUid}`,
+      defensorIndice: rival.indice,
+      objetivoUid: objetivo.uid,
+      esRival: jugador.indice === 1,
+      danio: danioReal,
+      esMuerte: objetivo.pv <= 0,
+      esProyectil: true,
+    };
+    registrar(
+      estado,
+      `${jugador.nombre}: el hechizo Catapulta inflige ${danioReal} de daño directo a ${CARTAS[objetivo.id].nombre}${
+        objetivo.pv <= 0 ? ' (queda inutilizada).' : '.'
+      }`
+    );
+    emitirVisual(estado, {
+      tipo: 'interaccion',
+      titulo: objetivo.pv <= 0 ? 'Defensa inutilizada' : 'Impacto de Catapulta',
+      etiquetaValor: `-${danioReal} Directo`,
+      cartaOrigen: 'catapulta',
+      cartaDestino: objetivo.id,
+      esPositivo: false,
+      esRival: jugador.indice === 1,
+    });
+  }
+  return true;
+}
+
+/** Juega una carta mítica (Cometa solar o Eclipse lunar): +1 de ataque a todos los soldados aliados. */
+export function usarMitica(
+  estado: EstadoPartida,
+  jugador: EstadoJugador,
+  indiceMano: number
+): boolean {
+  const id = jugador.mano[indiceMano];
+  if (id !== 'cometa' && id !== 'eclipse') return false;
+  if (!puedeUsarEspecial(estado, jugador, id)) return false;
+
+  jugador.horas -= CARTAS[id].coste;
+  jugador.descarte.push(jugador.mano.splice(indiceMano, 1)[0]);
+
+  for (const sol of jugador.soldados) {
+    sol.bonusAtaque += 1;
+    sol.animacion = 'buff';
+    emitirCambio(estado, sol, '+1 ATQ', 'atq');
+  }
+
+  const nat = NATURALEZA_LIDER[jugador.lider];
+  const nombre = nombreCarta(id, nat);
+  registrar(
+    estado,
+    `${jugador.nombre} desata ${nombre}: todos sus soldados reciben +1 de ataque.`
+  );
+  emitirVisual(estado, {
+    tipo: 'interaccion',
+    titulo: nombre,
+    etiquetaValor: '+1 ATQ Global',
+    cartaOrigen: id,
+    esPositivo: true,
+    esRival: jugador.indice === 1,
+  });
+  return true;
+}
+
+/** Trueque Astral (1h): devuelve otra carta (no bonus) de la mano al mazo y roba la elegida (no bonus) del mazo. */
 export function usarIntercambio(
   estado: EstadoPartida,
   jugador: EstadoJugador,
@@ -614,7 +809,14 @@ export function usarIntercambio(
   }
   const idDevolver = jugador.mano[indiceManoDevolver];
   const idxMazo = jugador.mazo.indexOf(idDesdeMazo);
-  if (!idDevolver || idxMazo < 0) return false;
+  if (
+    !idDevolver ||
+    idxMazo < 0 ||
+    CARTAS[idDevolver].tipo === 'tributo' ||
+    CARTAS[idDesdeMazo].tipo === 'tributo'
+  ) {
+    return false;
+  }
 
   jugador.horas -= CARTAS.intercambio.coste;
   // Quitar primero el índice más alto para no desplazar el otro
@@ -1297,7 +1499,9 @@ export function puedeUsarEdificio(
     case 'reclutar':
       return jugador.mazo.some((id) => CARTAS[id].tipo === 'soldado');
     case 'entregar_torre':
-      return true;
+      return ([0, 1, 2] as Carril[]).some(
+        (c) => !jugador.defensas.some((d) => d.carril === c)
+      );
   }
 }
 
@@ -1370,10 +1574,15 @@ export function usarEdificioPueblo(
       break;
     }
     case 'entregar_torre': {
-      jugador.mano.push('torre');
+      const carrilLibre = ([1, 0, 2] as Carril[]).find(
+        (c) => !jugador.defensas.some((d) => d.carril === c)
+      );
+      if (carrilLibre === undefined) return false;
+      const torre = crearUnidad(estado, jugador, 'torre', { carril: carrilLibre });
+      jugador.defensas.push(torre);
       registrar(
         estado,
-        `${jugador.nombre}: Campo de entrenamiento entrega una Torre (defensa menor).`
+        `${jugador.nombre}: Campo de entrenamiento levanta una Torre en ${nombreCarril(carrilLibre)}.`
       );
       break;
     }

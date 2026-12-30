@@ -1,188 +1,94 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
-  Flame,
-  Shield,
-  Star,
   BrickWall,
-  Play,
-  Shuffle,
-  Skull,
-  Zap,
-  Sparkles,
-  RotateCcw,
-  Sun,
+  Crosshair,
+  Flame,
   Moon,
-  AlertTriangle,
+  Play,
+  Shield,
+  Skull,
+  Sparkles,
+  Star,
+  Sun,
+  Zap,
 } from 'lucide-react';
 import {
   EstadoPartida,
   IdCarta,
   REGLAS,
   bonoFaseDeLider,
-  esDia,
   estadisticasLiderActual,
   reproducirSonido,
   vidaAstroBatalla,
 } from '../game';
 
-// Arena vertical (formato retrato 9:15)
-const ARENA_W = 540;
-const ARENA_H = 880;
-const PADDLE_Y_TOP = 84; // Rival (índice 1)
-const PADDLE_Y_BOTTOM = ARENA_H - 84; // Humano (índice 0)
-const PADDLE_BASE_W = 114;
-const PADDLE_BOOST_W = 178;
-const PADDLE_H = 16;
-const ASTRO_X = ARENA_W / 2;
-const ASTRO_Y = ARENA_H / 2;
-const ASTRO_RADIUS = 50;
-const STAR_RADIUS = 11;
-const MIN_SPEED = 400;
-const MAX_SPEED = 780;
+// Arena vertical ampliada
+const ARENA_W = 640;
+const ARENA_H = 920;
+const MID_Y = ARENA_H / 2;
 
-const RETRATO_LIDER_MODAL: Record<string, string> = {
+// Orbes de la Vida (Sol / Luna gigantes estáticos que ocupan 70% de los extremos superior/inferior)
+const LIFE_ORB_W = ARENA_W * 0.7; // 448px
+const LIFE_ORB_HALF_W = LIFE_ORB_W / 2; // 224px
+const LIFE_ORB_X_MIN = ARENA_W / 2 - LIFE_ORB_HALF_W; // 96
+const LIFE_ORB_X_MAX = ARENA_W / 2 + LIFE_ORB_HALF_W; // 544
+const LIFE_ORB_DEPTH = 48; // casi no invade el espacio de batalla
+const NODE_OFFSET_X = 166;
+const NODE_SIDE_R = 24;
+const NODE_CENTER_R = 30;
+const CENTER_ABILITY_BONUS = 3; // +3 de daño solo de la habilidad fuerte
+
+// Límites de movimiento libre (hasta la mitad inferior de cada mitad, delante del orbe de vida)
+const PLAYER_MIN_Y = Math.round(MID_Y + (ARENA_H - MID_Y) * 0.5); // 690
+const PLAYER_MAX_Y = ARENA_H - 96; // 824
+const PLAYER_BASE_Y = ARENA_H - 118; // 802
+
+const RIVAL_MIN_Y = 98;
+const RIVAL_MAX_Y = Math.round(MID_Y * 0.5); // 230
+const RIVAL_BASE_Y = 128;
+
+// Radio del cuerpo del legendario que frena disparos fugaces (no la habilidad fuerte)
+const PLAYER_BLOCK_R = 38;
+const RIVAL_BLOCK_R = 38;
+
+// Agarre del personaje para bloquear posición y apuntar en cualquier ángulo
+const PLAYER_LOCK_GRAB_R = 68;
+const MAX_AIM_ANGLE = 1.48; // ~85 grados hacia los costados
+
+const LEGENDARY_HP_MAX = 30;
+const CARGA_MAX = 10;
+const SPECIAL_DMG = 5;
+
+// Órbita de óvalo aplastado para los orbes Verde (Doble) y Morado (Gigante)
+const ORB_SIDE_R = 32;
+const ORB_ORBIT_RX = 252;
+const ORB_ORBIT_RY = 58;
+const ORB_ORBIT_SPEED = 0.54; // rad/s
+const ORB_TOGGLE_INTERVAL = 3.0;
+
+const MAX_STORED_POWERS = 3;
+
+// Disparos fugaces más brillantes, rápidos y grandes
+const SHOOT_SPEED = 670;
+const SHOOT_RADIUS = 7.8;
+const SHOOT_COOLDOWN = 0.2;
+
+const SPECIAL_SPEED = 810;
+const SPECIAL_RADIUS = 32;
+const SPECIAL_GIANT_RADIUS = 52;
+const SPECIAL_HYBRID_RADIUS = 44;
+
+const ASTRAL_VERTICAL_BG = '/src/assets/images/astral_sky_vertical_1798580161016.jpg';
+
+const RETRATO_RIVAL: Record<string, string> = {
   Kopos: '/src/assets/images/kopos_astral_realistic_1798516136022.jpg',
   Neevas: '/src/assets/images/neevas_astral_realistic_1798516136269.jpg',
 };
 
-const ASTRAL_VERTICAL_BG = '/src/assets/images/astral_sky_vertical_1798580161016.jpg';
-
-export type PowerId = 'cometa' | 'gemelas' | 'escudo' | 'muralla';
-type CurseId = 'controles_invertidos' | 'velocidad_astral' | 'niebla_eclipse';
-type Etapa =
-  | 'VOTACION'
-  | 'DUELO_VOTO'
-  | 'RESUMEN_PODERES'
-  | 'JUGANDO'
-  | 'EXPLOSION'
-  | 'RESULTADO_ASALTO'
-  | 'RESULTADO_FINAL';
-
-interface PowerDef {
-  id: PowerId;
-  nombre: string;
-  resumen: string;
-  accent: string;
-  border: string;
-  bg: string;
-}
-
-const PODERES: Record<PowerId, PowerDef> = {
-  cometa: {
-    id: 'cometa',
-    nombre: 'Cometa',
-    resumen: 'Estrella veloz que perfora 1 obstáculo y golpea x2 al astro.',
-    accent: '#fde047',
-    border: 'rgba(251, 191, 36, 0.55)',
-    bg: 'rgba(120, 53, 15, 0.42)',
-  },
-  gemelas: {
-    id: 'gemelas',
-    nombre: 'Gemelas',
-    resumen: 'Duplica una estrella en vuelo durante 7.5 segundos.',
-    accent: '#7dd3fc',
-    border: 'rgba(56, 189, 248, 0.55)',
-    bg: 'rgba(12, 74, 110, 0.42)',
-  },
-  escudo: {
-    id: 'escudo',
-    nombre: 'Trampolín+',
-    resumen: 'Amplía tu trampolín e imanta el rebote hacia el astro (6.5s).',
-    accent: '#6ee7b7',
-    border: 'rgba(52, 211, 153, 0.55)',
-    bg: 'rgba(6, 78, 59, 0.42)',
-  },
-  muralla: {
-    id: 'muralla',
-    nombre: 'Muralla Doble',
-    resumen: 'Doble arco zigzag aliado alrededor del astro (lado rival).',
-    accent: '#f0abfc',
-    border: 'rgba(232, 121, 249, 0.55)',
-    bg: 'rgba(88, 28, 135, 0.42)',
-  },
+const BACK_POV_ART: Record<string, string> = {
+  Kopos: '/src/assets/images/kopos_back_pov_2d_v2_1798582702431.jpg',
+  Neevas: '/src/assets/images/neevas_back_pov_2d_1798582670356.jpg',
 };
-
-const TODOS_PODERES: PowerId[] = ['cometa', 'gemelas', 'escudo', 'muralla'];
-
-const MALDICION_LABEL: Record<CurseId, string> = {
-  controles_invertidos: 'Controles invertidos',
-  velocidad_astral: 'Tormenta veloz',
-  niebla_eclipse: 'Niebla del eclipse',
-};
-
-interface StarEntity {
-  id: number;
-  x: number;
-  y: number;
-  vx: number;
-  vy: number;
-  owner: 0 | 1;
-  cometa: boolean;
-  pierceLeft: number;
-  extra: boolean;
-  life: number;
-  trail: Array<{ x: number; y: number; cometa: boolean; owner: 0 | 1 }>;
-  hitCooldownAstro: number;
-  hitCooldownPad: [number, number];
-}
-
-interface Obstacle {
-  id: number;
-  x: number;
-  y: number;
-  w: number;
-  h: number;
-  hp: number;
-  maxHp: number;
-  lado: 0 | 1;
-  hitFlash: number;
-  kind: 'monolito' | 'cristal' | 'maldicion' | 'muralla_aliada';
-  duenoMuralla?: 0 | 1;
-  curse?: CurseId;
-  angle?: number;
-}
-
-interface Particle {
-  x: number;
-  y: number;
-  vx: number;
-  vy: number;
-  size: number;
-  color: string;
-  alpha: number;
-  life: number;
-  maxLife: number;
-  ring?: boolean;
-}
-
-interface FloatingText {
-  x: number;
-  y: number;
-  vy: number;
-  text: string;
-  color: string;
-  life: number;
-  maxLife: number;
-  big?: boolean;
-}
-
-interface ShootingStar {
-  x: number;
-  y: number;
-  vx: number;
-  vy: number;
-  len: number;
-  life: number;
-  maxLife: number;
-  color: string;
-}
-
-interface ActiveCurse {
-  id: CurseId;
-  afectado: 0 | 1 | 'todos';
-  tiempo: number;
-  maxTiempo: number;
-}
 
 export interface ResultadoBatallaAstral {
   golpesHumano: number;
@@ -202,115 +108,373 @@ interface AstralTennisBattleProps {
   onFinalizar: (resultado: ResultadoBatallaAstral) => void;
 }
 
+type Etapa = 'INTRO' | 'JUGANDO' | 'KO_ASALTO' | 'RESULTADO_ASALTO' | 'RESULTADO_FINAL';
+type CoverKind = 'estrella' | 'meteorito' | 'planeta';
+type PowerOrbKind = 'cometa' | 'gemelas' | 'escudo' | 'muralla' | 'maldicion';
+type CurseId = 'controles_invertidos' | 'velocidad_astral' | 'niebla_eclipse';
+type SpecialTrait = 'doble' | 'gigante' | 'hibrido';
+
+interface LifeNode {
+  x: number;
+  y: number;
+  r: number;
+  isCenter: boolean;
+  hitFlash: number;
+}
+
+interface Projectile {
+  id: number;
+  owner: 0 | 1;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  r: number;
+  dmg: number;
+  special: boolean;
+  giant: boolean;
+  pierceAll: boolean;
+  bouncesLeft: number;
+  bounced: boolean;
+  hitIds: Set<number>;
+  trail: Array<{ x: number; y: number }>;
+  rot: number;
+}
+
+interface SideOrbState {
+  side: 0 | 1; // 0 = Verde (Doble), 1 = Morado (Gigante)
+  x: number;
+  y: number;
+  r: number;
+  active: boolean;
+  hitFlash: number;
+  recoil: number;
+  pulsePhase: number;
+}
+
+interface Obstacle {
+  id: number;
+  x: number;
+  y: number;
+  baseX: number;
+  baseY: number;
+  patrolVx: number;
+  patrolVy: number;
+  ox: number;
+  oy: number;
+  vx: number;
+  vy: number;
+  r: number;
+  hp: number;
+  maxHp: number;
+  category: 'cobertura' | 'poder' | 'muralla';
+  coverKind?: CoverKind;
+  powerKind?: PowerOrbKind;
+  duenoMuralla?: 0 | 1;
+  rot: number;
+  rotSpeed: number;
+  angVel: number;
+  driftAmp: number;
+  driftFreq: number;
+  driftPhase: number;
+  hitFlash: number;
+  pulsePhase: number;
+  angle?: number;
+}
+
+interface ImpactEffect {
+  x: number;
+  y: number;
+  t: number;
+  dur: number;
+  color: string;
+  soft: string;
+  isSpecial: boolean;
+  giant: boolean;
+  critical: boolean;
+}
+
+interface EnergySpark {
+  x: number;
+  y: number;
+  target: 0 | 1;
+  t: number;
+  dur: number;
+  color: string;
+}
+
+interface Particle {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  size: number;
+  color: string;
+  life: number;
+  maxLife: number;
+  ring?: boolean;
+}
+
+interface FloatingText {
+  x: number;
+  y: number;
+  vy: number;
+  text: string;
+  color: string;
+  life: number;
+  maxLife: number;
+  big?: boolean;
+  huge?: boolean;
+}
+
+interface BgMeteor {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  len: number;
+  life: number;
+  maxLife: number;
+  color: string;
+}
+
+interface ActiveCurse {
+  id: CurseId;
+  afectado: 0 | 1;
+  tiempo: number;
+}
+
 function clamp(v: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, v));
 }
 
-function PowerIcon({ id, className = 'w-4 h-4' }: { id: PowerId; className?: string }) {
-  if (id === 'cometa') return <Flame className={className} />;
-  if (id === 'gemelas') return <Star className={className} />;
-  if (id === 'escudo') return <Shield className={className} />;
-  return <BrickWall className={className} />;
-}
-
-/** Genera obstáculos iniciales verticales simétricos + 4 obstáculos con maldición. */
-function crearObstaculosIniciales(): Obstacle[] {
-  const obs: Obstacle[] = [];
-  let id = 1;
-  const cursesPool: CurseId[] = [
-    'controles_invertidos',
-    'velocidad_astral',
-    'niebla_eclipse',
-    'controles_invertidos',
+function createLifeNodes(owner: 0 | 1): [LifeNode, LifeNode, LifeNode] {
+  const isPlayer = owner === 0;
+  const sideY = isPlayer ? ARENA_H - 32 : 32;
+  const centerY = isPlayer ? ARENA_H - 46 : 46;
+  return [
+    { x: ARENA_W / 2 - NODE_OFFSET_X, y: sideY, r: NODE_SIDE_R, isCenter: false, hitFlash: 0 },
+    { x: ARENA_W / 2, y: centerY, r: NODE_CENTER_R, isCenter: true, hitFlash: 0 },
+    { x: ARENA_W / 2 + NODE_OFFSET_X, y: sideY, r: NODE_SIDE_R, isCenter: false, hitFlash: 0 },
   ];
-  let curseIdx = 0;
-
-  for (const lado of [0, 1] as const) {
-    // lado 0 = mitad inferior (humano), lado 1 = mitad superior (rival)
-    const dirY = lado === 0 ? 1 : -1;
-
-    // Fila interior de pilares protectores frente al astro
-    for (const dx of [-136, -68, 68, 136]) {
-      const esMaldicion = Math.abs(dx) === 68;
-      obs.push({
-        id: id++,
-        x: ASTRO_X + dx,
-        y: ASTRO_Y + dirY * (Math.abs(dx) === 136 ? 132 : 168),
-        w: 44,
-        h: 22,
-        hp: esMaldicion ? 1 : 2,
-        maxHp: esMaldicion ? 1 : 2,
-        lado,
-        hitFlash: 0,
-        kind: esMaldicion ? 'maldicion' : Math.abs(dx) === 136 ? 'cristal' : 'monolito',
-        curse: esMaldicion ? cursesPool[curseIdx++ % cursesPool.length] : undefined,
-      });
-    }
-
-    // Dos pilares laterales que crean ángulos de rebote en vertical
-    for (const dx of [-194, 194]) {
-      obs.push({
-        id: id++,
-        x: ASTRO_X + dx,
-        y: ASTRO_Y + dirY * 252,
-        w: 50,
-        h: 20,
-        hp: 2,
-        maxHp: 2,
-        lado,
-        hitFlash: 0,
-        kind: 'monolito',
-      });
-    }
-  }
-
-  return obs;
 }
 
-/**
- * Crea la Muralla Semicircular Doble Zigzag alrededor del Sol/Luna,
- * situada en la mitad del lado del RIVAL, del color del ALIADO.
- * - Anillo interior: 5 bloques en índices pares (0, 2, 4, 6, 8)
- * - Espacio de separación de 1 bloque entre anillos
- * - Anillo exterior: 4 bloques en índices impares (1, 3, 5, 7)
- */
-function crearMurallaSemicircularDoble(dueno: 0 | 1, startId: number): Obstacle[] {
+const POWER_META: Record<
+  PowerOrbKind,
+  { label: string; short: string; color: string; glow: string; bg: string; border: string }
+> = {
+  cometa: {
+    label: 'Ráfaga',
+    short: 'Ráfaga',
+    color: '#fde047',
+    glow: '#f59e0b',
+    bg: 'rgba(120, 53, 15, 0.92)',
+    border: 'rgba(253, 224, 71, 0.78)',
+  },
+  gemelas: {
+    label: 'Gemelas',
+    short: 'Gemelas',
+    color: '#7dd3fc',
+    glow: '#0ea5e9',
+    bg: 'rgba(12, 74, 110, 0.92)',
+    border: 'rgba(125, 211, 252, 0.78)',
+  },
+  escudo: {
+    label: 'Escudo',
+    short: 'Escudo',
+    color: '#6ee7b7',
+    glow: '#10b981',
+    bg: 'rgba(6, 78, 59, 0.92)',
+    border: 'rgba(110, 231, 183, 0.78)',
+  },
+  muralla: {
+    label: 'Muralla',
+    short: 'Muralla',
+    color: '#f0abfc',
+    glow: '#c026d3',
+    bg: 'rgba(88, 28, 135, 0.92)',
+    border: 'rgba(240, 171, 252, 0.78)',
+  },
+  maldicion: {
+    label: 'Maldición',
+    short: 'Mald.',
+    color: '#fda4af',
+    glow: '#e11d48',
+    bg: 'rgba(136, 19, 55, 0.92)',
+    border: 'rgba(253, 164, 175, 0.78)',
+  },
+};
+
+const CURSE_LABELS: Record<CurseId, string> = {
+  controles_invertidos: 'Controles invertidos',
+  velocidad_astral: 'Lluvia frenética',
+  niebla_eclipse: 'Niebla del eclipse',
+};
+
+function renderPowerIcon(kind: PowerOrbKind, className = 'w-3.5 h-3.5') {
+  if (kind === 'cometa') return <Zap className={className} />;
+  if (kind === 'gemelas') return <Sparkles className={className} />;
+  if (kind === 'escudo') return <Shield className={className} />;
+  if (kind === 'muralla') return <BrickWall className={className} />;
+  return <Skull className={className} />;
+}
+
+function getSpecialTrait(verde: number, morado: number): SpecialTrait {
+  if (verde > morado) return 'doble';
+  if (morado > verde) return 'gigante';
+  return 'hibrido';
+}
+
+function spawnCoverObstacle(id: number, slotIndex: number): Obstacle {
+  const kinds: CoverKind[] = ['estrella', 'meteorito', 'planeta'];
+  const coverKind = kinds[slotIndex % kinds.length];
+  const col = slotIndex % 4;
+  const row = Math.floor(slotIndex / 4) % 2;
+  const x = clamp(138 + col * 120 + (Math.random() - 0.5) * 32, 118, ARENA_W - 118);
+  const y = clamp((row === 0 ? 316 : 604) + (Math.random() - 0.5) * 36, 276, 642);
+  return {
+    id,
+    x,
+    y,
+    baseX: x,
+    baseY: y,
+    patrolVx: 0,
+    patrolVy: 0,
+    ox: 0,
+    oy: 0,
+    vx: 0,
+    vy: 0,
+    r: coverKind === 'planeta' ? 32 : coverKind === 'meteorito' ? 30 : 27,
+    hp: 3,
+    maxHp: 3,
+    category: 'cobertura',
+    coverKind,
+    rot: Math.random() * Math.PI * 2,
+    rotSpeed: (Math.random() < 0.5 ? 1 : -1) * (0.35 + Math.random() * 0.45),
+    angVel: 0,
+    driftAmp: 12 + Math.random() * 14,
+    driftFreq: 0.62 + Math.random() * 0.45,
+    driftPhase: Math.random() * Math.PI * 2,
+    hitFlash: 0,
+    pulsePhase: Math.random() * Math.PI * 2,
+  };
+}
+
+function spawnPowerOrb(id: number, idx: number, existing: PowerOrbKind[] = []): Obstacle {
+  const pool: PowerOrbKind[] = ['cometa', 'gemelas', 'escudo', 'muralla', 'maldicion'];
+  const fresh = pool.filter((k) => !existing.includes(k));
+  const pickFrom = fresh.length > 0 ? fresh : pool;
+  const powerKind = pickFrom[Math.floor(Math.random() * pickFrom.length)];
+  const xSlots = [190, ARENA_W / 2, ARENA_W - 190];
+  const x = clamp(xSlots[idx % xSlots.length] + (Math.random() - 0.5) * 44, 138, ARENA_W - 138);
+  const y = clamp(MID_Y + (idx % 2 === 0 ? -96 : 96) + (Math.random() - 0.5) * 24, MID_Y - 118, MID_Y + 118);
+  const speedX = (idx % 2 === 0 ? 1 : -1) * (58 + Math.random() * 28);
+  const speedY = (Math.random() < 0.5 ? 1 : -1) * (20 + Math.random() * 16);
+  return {
+    id,
+    x,
+    y,
+    baseX: x,
+    baseY: y,
+    patrolVx: speedX,
+    patrolVy: speedY,
+    ox: 0,
+    oy: 0,
+    vx: 0,
+    vy: 0,
+    r: 31,
+    hp: 4,
+    maxHp: 4,
+    category: 'poder',
+    powerKind,
+    rot: 0,
+    rotSpeed: 0.72,
+    angVel: 0,
+    driftAmp: 0,
+    driftFreq: 0,
+    driftPhase: 0,
+    hitFlash: 0,
+    pulsePhase: Math.random() * Math.PI * 2,
+  };
+}
+
+function crearMurallaZigzag(dueno: 0 | 1, startId: number): Obstacle[] {
   const obs: Obstacle[] = [];
-  let id = startId;
-
-  // Si dueno === 0 (humano abajo), la muralla va en la mitad superior (rival, ángulos PI..2PI)
-  // Si dueno === 1 (rival arriba), la muralla va en la mitad inferior (humano, ángulos 0..PI)
-  const startAng = dueno === 0 ? Math.PI + 0.14 : 0.14;
-  const endAng = dueno === 0 ? Math.PI * 2 - 0.14 : Math.PI - 0.14;
-  const totalSlots = 9;
-  const step = (endAng - startAng) / (totalSlots - 1);
-
-  const rInner = ASTRO_RADIUS + 54; // 104px
-  const rOuter = rInner + 46; // 150px (espacio libre de ~1 bloque entre anillos)
-
-  for (let i = 0; i < totalSlots; i++) {
-    const ang = startAng + i * step;
-    const esPar = i % 2 === 0;
-    const r = esPar ? rInner : rOuter;
-    const ox = ASTRO_X + Math.cos(ang) * r;
-    const oy = ASTRO_Y + Math.sin(ang) * r;
-
+  const total = 7;
+  const centerX = ARENA_W / 2;
+  const baseY = dueno === 0 ? PLAYER_MIN_Y - 40 : RIVAL_MAX_Y + 40;
+  const dir = dueno === 0 ? -1 : 1;
+  for (let i = 0; i < total; i++) {
+    const t = i - (total - 1) / 2;
+    const x = centerX + t * 62;
+    const y = baseY + (i % 2 === 0 ? 0 : 28 * dir) - Math.abs(t) * 6 * dir;
     obs.push({
-      id: id++,
-      x: ox,
-      y: oy,
-      w: 28,
-      h: 18,
-      hp: 1,
-      maxHp: 1,
-      lado: dueno === 0 ? 1 : 0,
-      hitFlash: 0.9,
-      kind: 'muralla_aliada',
+      id: startId + i,
+      x,
+      y,
+      baseX: x,
+      baseY: y,
+      patrolVx: 0,
+      patrolVy: 0,
+      ox: 0,
+      oy: 0,
+      vx: 0,
+      vy: 0,
+      r: 23,
+      hp: 3,
+      maxHp: 3,
+      category: 'muralla',
       duenoMuralla: dueno,
-      angle: ang + Math.PI / 2,
+      rot: 0,
+      rotSpeed: 0,
+      angVel: 0,
+      driftAmp: 0,
+      driftFreq: 0,
+      driftPhase: 0,
+      hitFlash: 0.85,
+      pulsePhase: i * 0.4,
+      angle: t * 0.14,
     });
   }
   return obs;
+}
+
+function crearObstaculosIniciales(): { obs: Obstacle[]; nextId: number } {
+  const obs: Obstacle[] = [];
+  let nextId = 1;
+  for (let i = 0; i < 4; i++) {
+    obs.push(spawnCoverObstacle(nextId++, i));
+  }
+  const p1 = spawnPowerOrb(nextId++, 0);
+  const p2 = spawnPowerOrb(nextId++, 1, [p1.powerKind!]);
+  const p3 = spawnPowerOrb(nextId++, 2, [p1.powerKind!, p2.powerKind!]);
+  obs.push(p1, p2, p3);
+  return { obs, nextId };
+}
+
+function crearOrbesLaterales(): [SideOrbState, SideOrbState] {
+  return [
+    {
+      side: 0, // Verde (Doble)
+      x: ARENA_W / 2 - ORB_ORBIT_RX,
+      y: MID_Y,
+      r: ORB_SIDE_R,
+      active: true,
+      hitFlash: 0,
+      recoil: 0,
+      pulsePhase: 0,
+    },
+    {
+      side: 1, // Morado (Gigante)
+      x: ARENA_W / 2 + ORB_ORBIT_RX,
+      y: MID_Y,
+      r: ORB_SIDE_R,
+      active: false,
+      hitFlash: 0,
+      recoil: 0,
+      pulsePhase: Math.PI,
+    },
+  ];
 }
 
 export const AstralTennisBattle: React.FC<AstralTennisBattleProps> = ({
@@ -322,17 +486,17 @@ export const AstralTennisBattle: React.FC<AstralTennisBattleProps> = ({
 }) => {
   const humano = estado.jugadores[0];
   const rival = estado.jugadores[1];
-  const esSolarAstro = esDia(estado);
-  const nombreAstro: 'Sol' | 'Luna' = esSolarAstro ? 'Sol' : 'Luna';
+  const hpMax = LEGENDARY_HP_MAX;
   const vidaAstroMax = estado.batalla?.vidaAstroMax ?? vidaAstroBatalla(estado);
   const ventajaEquinoccio: 0 | 1 = estado.batalla?.turno ?? 0;
 
-  const colorHumano = humano.lider === 'Kopos' ? '#fbbf24' : '#38bdf8';
-  const colorHumanoSoft = humano.lider === 'Kopos' ? '#fef08a' : '#bae6fd';
-  const colorRival = rival.lider === 'Kopos' ? '#fbbf24' : '#38bdf8';
-  const colorRivalSoft = rival.lider === 'Kopos' ? '#fef08a' : '#bae6fd';
-  const colorAstro = esSolarAstro ? '#f59e0b' : '#7dd3fc';
-  const colorAstroCore = esSolarAstro ? '#fef3c7' : '#f0f9ff';
+  const esHumanoSolar = humano.lider === 'Kopos';
+  const esRivalSolar = rival.lider === 'Kopos';
+  const colorH = esHumanoSolar ? '#fbbf24' : '#38bdf8';
+  const colorHSoft = esHumanoSolar ? '#fef08a' : '#bae6fd';
+  const colorR = esRivalSolar ? '#fbbf24' : '#38bdf8';
+  const colorRSoft = esRivalSolar ? '#fef08a' : '#bae6fd';
+  const nombreEspecialH = esHumanoSolar ? 'Gran Sol' : 'Gran Luna';
 
   const danioCastilloPotencial = (idxGanador: 0 | 1) => {
     const j = estado.jugadores[idxGanador];
@@ -345,116 +509,125 @@ export const AstralTennisBattle: React.FC<AstralTennisBattleProps> = ({
   const cantAumento = humano.mano.filter((id) => id === 'aumento').length;
   const cantProteccion = humano.mano.filter((id) => id === 'proteccion').length;
 
-  // Estados de votación, duelo de voto, serie Bo3 y juego
-  const [etapa, setEtapa] = useState<Etapa>('VOTACION');
-  const [poderesElegidos, setPoderesElegidos] = useState<PowerId[]>([]);
-  const [votoActual, setVotoActual] = useState<{
-    humano: PowerId | 'aleatorio';
-    rival: PowerId | 'aleatorio';
-    resultadoMsg: string;
-  } | null>(null);
-  const [dueloPos, setDueloPos] = useState(50); // 0..100 barra del duelo Sol vs Luna
-  const [dueloResultado, setDueloResultado] = useState<string | null>(null);
-
-  // Serie al mejor de 3
+  const [etapa, setEtapa] = useState<Etapa>('INTRO');
+  const [autoDisparo, setAutoDisparo] = useState(false);
   const [victoriasSerie, setVictoriasSerie] = useState<[number, number]>([0, 0]);
   const [numeroAsalto, setNumeroAsalto] = useState(1);
   const [totalesSerie, setTotalesSerie] = useState({
-    golpes0: 0,
-    golpes1: 0,
+    danio0: 0,
+    danio1: 0,
     obstaculosRotos: 0,
-    ultimoGanadorAsalto: ventajaEquinoccio as 0 | 1,
+    ultimoGanador: ventajaEquinoccio as 0 | 1,
     ultimoGolpeador: ventajaEquinoccio as 0 | 1,
-    golpesAsalto0: 0,
-    golpesAsalto1: 0,
+    asaltoDanio0: 0,
+    asaltoDanio1: 0,
   });
 
   const [hud, setHud] = useState({
-    vidaAstro: vidaAstroMax,
-    golpes0: 0,
-    golpes1: 0,
-    obstaculosRestantes: 12,
-    obstaculosRotos: 0,
-    murallasAliadas0: 0,
-    murallasAliadas1: 0,
-    cometaListo0: false,
-    escudoTiempo0: 0,
-    gemelasActivas: false,
-    ultimoGolpeador: ventajaEquinoccio,
-    usos0: {} as Partial<Record<PowerId, number>>,
-    maldicionActiva: null as ActiveCurse | null,
+    hp0: hpMax,
+    hp1: hpMax,
+    verde0: 0,
+    morado0: 0,
+    carga0: 0,
+    carga1: 0,
+    escudo0: 0,
+    escudo1: 0,
+    rafaga0: 0,
+    gemelas0: 0,
+    poderes0: [] as PowerOrbKind[],
+    orbTimeLeft: ORB_TOGGLE_INTERVAL,
+    orbActiveSide: 0 as 0 | 1,
+    curse: null as ActiveCurse | null,
   });
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const bgImgRef = useRef<HTMLImageElement | null>(null);
-  const portraitBottomRef = useRef<HTMLImageElement | null>(null);
-  const portraitTopRef = useRef<HTMLImageElement | null>(null);
+  const playerImgRef = useRef<HTMLImageElement | null>(null);
+  const rivalImgRef = useRef<HTMLImageElement | null>(null);
   const sonidoRef = useRef(sonidoActivo);
   const reducirRef = useRef(reducirAnimaciones);
-  const etapaRef = useRef<Etapa>('VOTACION');
+  const etapaRef = useRef<Etapa>('INTRO');
+  const autoFireRef = useRef(false);
   const faseRef = useRef(estado.fase);
-  const poderesRef = useRef<PowerId[]>([]);
-  const dueloDirRef = useRef(1);
-  const dueloActiveRef = useRef(false);
 
   sonidoRef.current = sonidoActivo;
   reducirRef.current = reducirAnimaciones;
+  autoFireRef.current = autoDisparo;
   faseRef.current = estado.fase;
-  poderesRef.current = poderesElegidos;
 
-  const gameRef = useRef({
-    stars: [] as StarEntity[],
-    obstacles: crearObstaculosIniciales(),
+  const initObs = useRef(crearObstaculosIniciales());
+
+  const gRef = useRef({
+    projectiles: [] as Projectile[],
+    obstacles: initObs.current.obs,
+    sideOrbs: crearOrbesLaterales(),
+    lifeNodes: [createLifeNodes(0), createLifeNodes(1)] as [[LifeNode, LifeNode, LifeNode], [LifeNode, LifeNode, LifeNode]],
+    lifeOrbFlash: [0, 0] as [number, number],
+    orbOrbitAngle: Math.PI, // Verde arranca en izquierda, Morado en derecha
+    orbToggleTimer: ORB_TOGGLE_INTERVAL,
+    orbActiveSide: 0 as 0 | 1,
+    impacts: [] as ImpactEffect[],
+    sparks: [] as EnergySpark[],
     particles: [] as Particle[],
     texts: [] as FloatingText[],
-    shootingStars: [] as ShootingStar[],
-    bgStars: Array.from({ length: 110 }, (_, i) => ({
-      x: ((i * 197.3) % 1) * ARENA_W,
-      y: ((i * 353.7) % 1) * ARENA_H,
-      r: 0.7 + ((i * 29) % 10) * 0.16,
-      tw: i * 0.71,
+    bgMeteors: [] as BgMeteor[],
+    bgStars: Array.from({ length: 150 }, (_, i) => ({
+      x: ((i * 197.31) % 1) * ARENA_W,
+      y: ((i * 353.77) % 1) * ARENA_H,
+      r: 0.7 + ((i * 31) % 10) * 0.16,
+      tw: i * 0.73,
       layer: (i % 3) + 1,
     })),
-    dust: Array.from({ length: 28 }, (_, i) => ({
-      ang: (i / 28) * Math.PI * 2,
-      rad: 85 + (i % 5) * 44,
-      spd: (i % 2 === 0 ? 1 : -1) * (0.12 + (i % 4) * 0.04),
-      size: 1.4 + (i % 3) * 0.9,
-      alpha: 0.25 + (i % 4) * 0.12,
-    })),
-    nextStarId: 1,
-    nextObsId: 100,
-    paddleX: [ASTRO_X, ASTRO_X] as [number, number],
-    paddleTargetX: ASTRO_X,
-    paddleRecoil: [0, 0] as [number, number],
-    paddleShield: [0, 0] as [number, number],
-    cometaArmado: [false, false] as [boolean, boolean],
-    usos: [{} as Partial<Record<PowerId, number>>, {} as Partial<Record<PowerId, number>>] as [
-      Partial<Record<PowerId, number>>,
-      Partial<Record<PowerId, number>>,
-    ],
-    golpes: [0, 0] as [number, number],
-    vidaAstro: vidaAstroMax,
+    nextProjId: 1,
+    nextObsId: initObs.current.nextId,
+    playerX: ARENA_W / 2,
+    playerY: PLAYER_BASE_Y,
+    playerTargetX: ARENA_W / 2,
+    playerTargetY: PLAYER_BASE_Y,
+    playerVx: 0,
+    playerRecoil: 0,
+    playerBlockFlash: 0,
+    rivalX: ARENA_W / 2,
+    rivalY: RIVAL_BASE_Y,
+    rivalVx: 0,
+    rivalDirX: 1,
+    rivalDirY: 0,
+    rivalRecoil: 0,
+    rivalBlockFlash: 0,
+    rivalStrafeTimer: 1.0,
+    rivalPowerCd: 2.2,
+    aimX: ARENA_W / 2,
+    aimY: RIVAL_BASE_Y,
+    aimLockMode: false, // True cuando mantienes presionado al personaje para apuntar fijo
+    hp: [hpMax, hpMax] as [number, number],
+    orbHitsVerde: [0, 0] as [number, number],
+    orbHitsMorado: [0, 0] as [number, number],
+    escudo: [0, 0] as [number, number],
+    rafaga: [0, 0] as [number, number],
+    gemelas: [0, 0] as [number, number],
+    poderesGuardados: [[], []] as [PowerOrbKind[], PowerOrbKind[]],
+    coberturasRotas: [0, 0] as [number, number],
+    fireCd: [0.1, 0.68] as [number, number],
+    danioInfligido: [0, 0] as [number, number],
     obstaculosRotos: 0,
     ultimoGolpeador: ventajaEquinoccio as 0 | 1,
-    astroFlash: 0,
-    astroPulse: 0,
+    curse: null as ActiveCurse | null,
+    keys: { left: false, right: false, up: false, down: false, fire: false },
+    pointerDown: false,
+    pointerActive: false,
     shake: 0,
     hitStop: 0,
-    explosionTimer: 0,
-    aiWander: 0,
-    aiTimer: 0,
-    aiPowerCooldown: 2.8,
-    keys: { left: false, right: false },
-    pointerActive: false,
-    time: 0,
-    meteorTimer: 1.8,
-    lastHudSync: 0,
     flashAlpha: 0,
-    curse: null as ActiveCurse | null,
+    flashColor: '#ffffff',
+    koTimer: 0,
+    koVictim: 1 as 0 | 1,
+    respawnTimer: 2.6,
+    powerRespawnTimer: 4.8,
+    meteorTimer: 1.8,
+    time: 0,
+    lastHudSync: 0,
   });
 
-  // Precarga de imágenes de fondo y retratos
   useEffect(() => {
     const bg = new Image();
     bg.referrerPolicy = 'no-referrer';
@@ -463,82 +636,44 @@ export const AstralTennisBattle: React.FC<AstralTennisBattleProps> = ({
       bgImgRef.current = bg;
     };
 
-    const pB = new Image();
-    pB.referrerPolicy = 'no-referrer';
-    pB.src = RETRATO_LIDER_MODAL[humano.lider];
-    pB.onload = () => {
-      portraitBottomRef.current = pB;
+    const pImg = new Image();
+    pImg.referrerPolicy = 'no-referrer';
+    pImg.src = BACK_POV_ART[humano.lider];
+    pImg.onload = () => {
+      playerImgRef.current = pImg;
     };
 
-    const pT = new Image();
-    pT.referrerPolicy = 'no-referrer';
-    pT.src = RETRATO_LIDER_MODAL[rival.lider];
-    pT.onload = () => {
-      portraitTopRef.current = pT;
+    const rImg = new Image();
+    rImg.referrerPolicy = 'no-referrer';
+    rImg.src = BACK_POV_ART[rival.lider];
+    rImg.onload = () => {
+      rivalImgRef.current = rImg;
     };
   }, [humano.lider, rival.lider]);
 
-  // Animación del cursor del duelo Sol y Luna cuando hay voto distinto
-  useEffect(() => {
-    if (etapa !== 'DUELO_VOTO' || dueloResultado) {
-      dueloActiveRef.current = false;
-      return;
-    }
-    dueloActiveRef.current = true;
-    let raf = 0;
-    let last = performance.now();
-    let pos = 18;
-    const step = (now: number) => {
-      if (!dueloActiveRef.current) return;
-      const dt = Math.min(0.04, (now - last) / 1000);
-      last = now;
-      pos += dueloDirRef.current * dt * 118;
-      if (pos >= 96) {
-        pos = 96;
-        dueloDirRef.current = -1;
-      } else if (pos <= 4) {
-        pos = 4;
-        dueloDirRef.current = 1;
-      }
-      setDueloPos(pos);
-      raf = window.requestAnimationFrame(step);
-    };
-    raf = window.requestAnimationFrame(step);
-    return () => {
-      dueloActiveRef.current = false;
-      window.cancelAnimationFrame(raf);
-    };
-  }, [etapa, dueloResultado]);
+  const totalCharge = (owner: 0 | 1) => {
+    const g = gRef.current;
+    return g.orbHitsVerde[owner] + g.orbHitsMorado[owner];
+  };
 
-  const spawnStar = (
-    owner: 0 | 1,
-    extra = false,
-    baseX?: number,
-    baseY?: number,
-    vxBias = 0
-  ) => {
-    const g = gameRef.current;
-    // En vertical: dueño 0 (abajo) dispara hacia arriba (-Y); dueño 1 (arriba) hacia abajo (+Y)
-    const dirY = owner === 0 ? -1 : 1;
-    const speed = extra ? 490 : 445;
-    const angleFromVertical = vxBias !== 0 ? vxBias : (Math.random() - 0.5) * 0.56;
-    const star: StarEntity = {
-      id: g.nextStarId++,
-      x: baseX ?? g.paddleX[owner],
-      y: baseY ?? (owner === 0 ? PADDLE_Y_BOTTOM - 32 : PADDLE_Y_TOP + 32),
-      vx: Math.sin(angleFromVertical) * speed,
-      vy: Math.cos(angleFromVertical) * speed * dirY,
-      owner,
-      cometa: false,
-      pierceLeft: 0,
-      extra,
-      life: extra ? 7.5 : 99999,
-      trail: [],
-      hitCooldownAstro: 0,
-      hitCooldownPad: [0, 0],
-    };
-    g.stars.push(star);
-    return star;
+  const syncHud = () => {
+    const g = gRef.current;
+    setHud({
+      hp0: Math.max(0, Math.ceil(g.hp[0])),
+      hp1: Math.max(0, Math.ceil(g.hp[1])),
+      verde0: g.orbHitsVerde[0],
+      morado0: g.orbHitsMorado[0],
+      carga0: g.orbHitsVerde[0] + g.orbHitsMorado[0],
+      carga1: g.orbHitsVerde[1] + g.orbHitsMorado[1],
+      escudo0: g.escudo[0],
+      escudo1: g.escudo[1],
+      rafaga0: g.rafaga[0],
+      gemelas0: g.gemelas[0],
+      poderes0: [...g.poderesGuardados[0]],
+      orbTimeLeft: Math.max(0, g.orbToggleTimer),
+      orbActiveSide: g.orbActiveSide,
+      curse: g.curse ? { ...g.curse } : null,
+    });
   };
 
   const spawnBurst = (
@@ -550,323 +685,395 @@ export const AstralTennisBattle: React.FC<AstralTennisBattleProps> = ({
     speedMax: number,
     withRing = false
   ) => {
-    const g = gameRef.current;
+    const g = gRef.current;
     const mult = reducirRef.current ? 0.45 : 1;
-    const total = Math.max(4, Math.round(count * mult));
     if (withRing) {
       g.particles.push({
         x,
         y,
         vx: 0,
         vy: 0,
-        size: 14,
+        size: 10,
         color,
-        alpha: 0.92,
-        life: 0.45,
-        maxLife: 0.45,
+        life: 0.42,
+        maxLife: 0.42,
         ring: true,
       });
     }
-    for (let i = 0; i < total; i++) {
+    const n = Math.max(4, Math.round(count * mult));
+    for (let i = 0; i < n; i++) {
       const a = Math.random() * Math.PI * 2;
       const spd = speedMin + Math.random() * (speedMax - speedMin);
-      const maxLife = 0.34 + Math.random() * 0.48;
+      const maxLife = 0.28 + Math.random() * 0.44;
       g.particles.push({
         x,
         y,
         vx: Math.cos(a) * spd,
         vy: Math.sin(a) * spd,
-        size: 2.2 + Math.random() * 4.4,
+        size: 2.2 + Math.random() * 4.5,
         color,
-        alpha: 1,
         life: maxLife,
         maxLife,
       });
     }
   };
 
-  const spawnFloatingText = (
+  const spawnText = (
     x: number,
     y: number,
     text: string,
     color: string,
-    big = false
+    big = false,
+    huge = false
   ) => {
-    gameRef.current.texts.push({
-      x: clamp(x, 76, ARENA_W - 76),
-      y: clamp(y, 64, ARENA_H - 64),
-      vy: big ? -52 : -40,
+    gRef.current.texts.push({
+      x: clamp(x, 96, ARENA_W - 96),
+      y: clamp(y, 68, ARENA_H - 96),
+      vy: huge ? -58 : big ? -44 : -34,
       text,
       color,
-      life: big ? 1.25 : 0.92,
-      maxLife: big ? 1.25 : 0.92,
+      life: huge ? 1.4 : big ? 1.15 : 0.82,
+      maxLife: huge ? 1.4 : big ? 1.15 : 0.82,
       big,
+      huge,
     });
   };
 
-  const syncHud = () => {
-    const g = gameRef.current;
-    setHud({
-      vidaAstro: Math.max(0, Math.ceil(g.vidaAstro)),
-      golpes0: g.golpes[0],
-      golpes1: g.golpes[1],
-      obstaculosRestantes: g.obstacles.filter((o) => o.hp > 0 && o.kind !== 'muralla_aliada').length,
-      obstaculosRotos: g.obstaculosRotos,
-      murallasAliadas0: g.obstacles.filter(
-        (o) => o.hp > 0 && o.kind === 'muralla_aliada' && o.duenoMuralla === 0
-      ).length,
-      murallasAliadas1: g.obstacles.filter(
-        (o) => o.hp > 0 && o.kind === 'muralla_aliada' && o.duenoMuralla === 1
-      ).length,
-      cometaListo0: g.cometaArmado[0],
-      escudoTiempo0: g.paddleShield[0],
-      gemelasActivas: g.stars.some((s) => s.extra),
-      ultimoGolpeador: g.ultimoGolpeador,
-      usos0: { ...g.usos[0] },
-      maldicionActiva: g.curse ? { ...g.curse } : null,
-    });
+  const computeAimAngle = (owner: 0 | 1): number => {
+    const g = gRef.current;
+    if (owner === 0) {
+      const dx = g.aimX - g.playerX;
+      const dy = g.aimY - (g.playerY - 34);
+      if (dy >= -10) {
+        return clamp(Math.atan2(dx, 14), -MAX_AIM_ANGLE, MAX_AIM_ANGLE);
+      }
+      return clamp(Math.atan2(dx, -dy), -MAX_AIM_ANGLE, MAX_AIM_ANGLE);
+    }
+    // Rival apunta al orbe activo en movimiento, o al nódulo central (+3) del jugador
+    let targetX = ARENA_W / 2 + (Math.random() - 0.5) * 260;
+    let targetY = ARENA_H - 36;
+    const activeOrb = g.sideOrbs[g.orbActiveSide];
+    if (totalCharge(1) < CARGA_MAX && activeOrb && Math.random() < 0.48) {
+      targetX = activeOrb.x;
+      targetY = activeOrb.y;
+    } else if (Math.random() < 0.36) {
+      targetX = g.lifeNodes[0][1].x;
+      targetY = g.lifeNodes[0][1].y;
+    }
+    return clamp(Math.atan2(targetX - g.rivalX, targetY - (g.rivalY + 34)), -MAX_AIM_ANGLE, MAX_AIM_ANGLE);
   };
 
-  const fijarPoderYAvanzar = (nuevo: PowerId[]) => {
-    setPoderesElegidos(nuevo);
-    setDueloResultado(null);
-    setVotoActual(null);
-    if (nuevo.length >= 2) {
-      etapaRef.current = 'RESUMEN_PODERES';
-      setEtapa('RESUMEN_PODERES');
+  const fireShootingStar = (owner: 0 | 1) => {
+    const g = gRef.current;
+    const baseAngle = computeAimAngle(owner);
+    const sx = owner === 0 ? g.playerX : g.rivalX;
+    const sy = owner === 0 ? g.playerY - 40 : g.rivalY + 38;
+    const dirY = owner === 0 ? -1 : 1;
+    const speedMult = g.curse?.id === 'velocidad_astral' ? 1.24 : 1;
+    const speed = SHOOT_SPEED * speedMult;
+    const twin = g.gemelas[owner] > 0;
+    const angles = twin ? [baseAngle - 0.14, baseAngle + 0.14] : [baseAngle];
+
+    for (const a of angles) {
+      const vx = Math.sin(a) * speed;
+      const vy = Math.cos(a) * speed * dirY;
+      g.projectiles.push({
+        id: g.nextProjId++,
+        owner,
+        x: sx + Math.sin(a) * 16,
+        y: sy + Math.cos(a) * dirY * 16,
+        vx,
+        vy,
+        r: SHOOT_RADIUS,
+        dmg: 1,
+        special: false,
+        giant: false,
+        pierceAll: false,
+        bouncesLeft: 1,
+        bounced: false,
+        hitIds: new Set(),
+        trail: [],
+        rot: Math.atan2(vy, vx),
+      });
+    }
+
+    if (owner === 0) {
+      g.playerRecoil = 1;
+      reproducirSonido('bounce_astral', sonidoRef.current);
     } else {
-      etapaRef.current = 'VOTACION';
-      setEtapa('VOTACION');
+      g.rivalRecoil = 1;
     }
   };
 
-  const votarPoder = (eleccion: PowerId | 'aleatorio') => {
-    const disponibles = TODOS_PODERES.filter((p) => !poderesElegidos.includes(p));
-    if (disponibles.length === 0) return;
+  const lanzarEspecial = (owner: 0 | 1) => {
+    const g = gRef.current;
+    if (etapaRef.current !== 'JUGANDO') return;
+    const total = g.orbHitsVerde[owner] + g.orbHitsMorado[owner];
+    if (total < CARGA_MAX) return;
 
-    // La IA vota un poder de los disponibles (20% probabilidad de Aleatorio)
-    const votoRival: PowerId | 'aleatorio' =
-      Math.random() < 0.22
-        ? 'aleatorio'
-        : disponibles[Math.floor(Math.random() * disponibles.length)];
+    const trait = getSpecialTrait(g.orbHitsVerde[owner], g.orbHitsMorado[owner]);
+    const isDouble = trait === 'doble' || trait === 'hibrido';
+    const isGiant = trait === 'gigante' || trait === 'hibrido';
 
-    reproducirSonido('seleccionar', sonidoRef.current);
+    g.orbHitsVerde[owner] = 0;
+    g.orbHitsMorado[owner] = 0;
 
-    if (eleccion === 'aleatorio' || votoRival === 'aleatorio') {
-      const elegido =
-        eleccion === 'aleatorio' && votoRival === 'aleatorio'
-          ? disponibles[Math.floor(Math.random() * disponibles.length)]
-          : eleccion === 'aleatorio'
-            ? (votoRival as PowerId)
-            : (eleccion as PowerId);
-      const siguiente = [...poderesElegidos, elegido];
-      setVotoActual({
-        humano: eleccion,
-        rival: votoRival,
-        resultadoMsg:
-          eleccion === 'aleatorio' && votoRival === 'aleatorio'
-            ? `Ambos eligieron Aleatorio: se activa ${PODERES[elegido].nombre}.`
-            : `Voto Aleatorio: entra ${PODERES[elegido].nombre} sin duelo.`,
+    // Rival apunta al nódulo central (+3) del jugador con su habilidad fuerte
+    const baseAngle =
+      owner === 0
+        ? computeAimAngle(0)
+        : clamp(
+            Math.atan2(g.lifeNodes[0][1].x - g.rivalX, g.lifeNodes[0][1].y - g.rivalY),
+            -0.95,
+            0.95
+          );
+    const sx = owner === 0 ? g.playerX : g.rivalX;
+    const sy = owner === 0 ? g.playerY - 56 : g.rivalY + 54;
+    const dirY = owner === 0 ? -1 : 1;
+
+    const orbR =
+      trait === 'hibrido'
+        ? SPECIAL_HYBRID_RADIUS
+        : isGiant
+          ? SPECIAL_GIANT_RADIUS
+          : SPECIAL_RADIUS;
+    const angles = isDouble ? [baseAngle - 0.16, baseAngle + 0.16] : [baseAngle];
+
+    for (const a of angles) {
+      g.projectiles.push({
+        id: g.nextProjId++,
+        owner,
+        x: sx + Math.sin(a) * (isDouble ? 20 : 0),
+        y: sy,
+        vx: Math.sin(a) * SPECIAL_SPEED,
+        vy: Math.cos(a) * SPECIAL_SPEED * dirY,
+        r: orbR,
+        dmg: SPECIAL_DMG,
+        special: true,
+        giant: isGiant,
+        pierceAll: true,
+        bouncesLeft: 999, // Rebota hasta salir de la vista
+        bounced: false,
+        hitIds: new Set(),
+        trail: [],
+        rot: 0,
       });
-      setTimeout(() => fijarPoderYAvanzar(siguiente), 900);
+    }
+
+    const col =
+      trait === 'doble'
+        ? '#6ee7b7'
+        : trait === 'gigante'
+          ? '#d8b4fe'
+          : owner === 0
+            ? colorHSoft
+            : colorRSoft;
+    const esSolar = owner === 0 ? esHumanoSolar : esRivalSolar;
+    const tag =
+      trait === 'hibrido'
+        ? '¡DOBLE GIGANTE!'
+        : trait === 'doble'
+          ? `¡${esSolar ? 'DOBLE SOL' : 'DOBLE LUNA'}!`
+          : `¡${esSolar ? 'SOL GIGANTE' : 'LUNA GIGANTE'}!`;
+    g.shake = Math.max(g.shake, reducirRef.current ? 4 : isGiant ? 16 : 12);
+    if (owner === 0) g.playerRecoil = 1.9;
+    else g.rivalRecoil = 1.9;
+    spawnBurst(sx, sy, col, isGiant ? 34 : 26, 75, 290, true);
+    spawnText(sx, owner === 0 ? sy - 32 : sy + 32, tag, col, true);
+    reproducirSonido('poder_astral', sonidoRef.current);
+    syncHud();
+  };
+
+  const otorgarPoder = (owner: 0 | 1, kind: PowerOrbKind, ox: number, oy: number) => {
+    const g = gRef.current;
+    const meta = POWER_META[kind];
+    if (g.poderesGuardados[owner].length >= MAX_STORED_POWERS) {
+      if (owner === 0) {
+        spawnBurst(ox, oy, meta.color, 12, 40, 150);
+        spawnText(ox, oy, 'Ranuras llenas (usa 1-3)', '#fde68a');
+        reproducirSonido('obstaculo_roto', sonidoRef.current);
+      }
       return;
     }
+    g.poderesGuardados[owner].push(kind);
+    spawnBurst(ox, oy, meta.color, 20, 60, 230, true);
+    if (owner === 0) {
+      spawnText(ox, oy, `+ ${meta.label.toUpperCase()}`, meta.color, true);
+      reproducirSonido('poder_astral', sonidoRef.current);
+    }
+    syncHud();
+  };
 
-    if (eleccion === votoRival) {
-      const siguiente = [...poderesElegidos, eleccion];
-      setVotoActual({
-        humano: eleccion,
-        rival: votoRival,
-        resultadoMsg: `¡Consenso astral! Ambos votaron ${PODERES[eleccion].nombre}.`,
-      });
-      setTimeout(() => fijarPoderYAvanzar(siguiente), 900);
-      return;
+  const usarPoderGuardado = (owner: 0 | 1, index: number) => {
+    if (etapaRef.current !== 'JUGANDO') return;
+    const g = gRef.current;
+    const slot = g.poderesGuardados[owner];
+    if (index < 0 || index >= slot.length) return;
+    const [kind] = slot.splice(index, 1);
+    const meta = POWER_META[kind];
+    const ox = owner === 0 ? g.playerX : g.rivalX;
+    const oy = owner === 0 ? g.playerY - 40 : g.rivalY + 40;
+
+    reproducirSonido('poder_astral', sonidoRef.current);
+
+    if (kind === 'cometa') {
+      g.rafaga[owner] = 6.0;
+      spawnText(ox, oy - (owner === 0 ? 34 : -34), '¡RÁFAGA COMETA!', '#fde047', true);
+    } else if (kind === 'gemelas') {
+      g.gemelas[owner] = 6.5;
+      spawnText(ox, oy - (owner === 0 ? 34 : -34), '¡DISPARO GEMELO!', '#7dd3fc', true);
+    } else if (kind === 'escudo') {
+      g.escudo[owner] = Math.min(8, g.escudo[owner] + 4);
+      spawnText(ox, oy - (owner === 0 ? 34 : -34), '+4 ESCUDO ORBE', '#6ee7b7', true);
+    } else if (kind === 'muralla') {
+      const m = crearMurallaZigzag(owner, g.nextObsId);
+      g.nextObsId += m.length + 1;
+      g.obstacles.push(...m);
+      spawnText(ox, oy - (owner === 0 ? 34 : -34), '¡MURALLA ZIGZAG!', '#f0abfc', true);
+    } else if (kind === 'maldicion') {
+      const rivalIdx: 0 | 1 = owner === 0 ? 1 : 0;
+      const list: CurseId[] = ['controles_invertidos', 'velocidad_astral', 'niebla_eclipse'];
+      const curseId = list[Math.floor(Math.random() * list.length)];
+      g.curse = { id: curseId, afectado: rivalIdx, tiempo: 4.5 };
+      g.shake = Math.max(g.shake, 9);
+      spawnText(ARENA_W / 2, MID_Y - 12, `¡${CURSE_LABELS[curseId].toUpperCase()}!`, '#fda4af', true);
     }
 
-    // Votos distintos: se dispara el Duelo de Estrella Sol y Luna
-    setVotoActual({
-      humano: eleccion,
-      rival: votoRival,
-      resultadoMsg: 'Votos distintos: ¡Duelo de Estrella Sol y Luna!',
-    });
-    setDueloResultado(null);
-    dueloDirRef.current = 1;
-    etapaRef.current = 'DUELO_VOTO';
-    setEtapa('DUELO_VOTO');
+    spawnBurst(ox, oy, meta.color, 24, 65, 250, true);
+    syncHud();
   };
 
-  const resolverDueloEstrella = () => {
-    if (!dueloActiveRef.current || !votoActual) return;
-    if (votoActual.humano === 'aleatorio' || votoActual.rival === 'aleatorio') return;
-    dueloActiveRef.current = false;
-
-    // Zona dorada central (38..62) favorece al humano
-    const distancia = Math.abs(dueloPos - 50);
-    const ganaHumano = distancia <= 16;
-    const poderGanador = ganaHumano ? votoActual.humano : votoActual.rival;
-    reproducirSonido(ganaHumano ? 'poder_astral' : 'golpe_astro', sonidoRef.current);
-    setDueloResultado(
-      ganaHumano
-        ? `¡Estrella alineada! Se elige ${PODERES[poderGanador].nombre}.`
-        : `${rival.lider} domina el pulso: se elige ${PODERES[poderGanador].nombre}.`
-    );
-    const siguiente = [...poderesElegidos, poderGanador];
-    setTimeout(() => fijarPoderYAvanzar(siguiente), 1150);
-  };
-
-  const prepararAsalto = (asaltoNum: number, quienInicia: 0 | 1) => {
-    const g = gameRef.current;
-    g.stars = [];
-    g.obstacles = crearObstaculosIniciales();
+  const iniciarAsalto = (numAsalto: number) => {
+    const g = gRef.current;
+    const fresh = crearObstaculosIniciales();
+    g.projectiles = [];
+    g.obstacles = fresh.obs;
+    g.nextObsId = fresh.nextId;
+    g.sideOrbs = crearOrbesLaterales();
+    g.lifeNodes = [createLifeNodes(0), createLifeNodes(1)];
+    g.lifeOrbFlash = [0, 0];
+    g.orbOrbitAngle = Math.PI;
+    g.orbToggleTimer = ORB_TOGGLE_INTERVAL;
+    g.orbActiveSide = 0;
+    g.impacts = [];
+    g.sparks = [];
     g.particles = [];
     g.texts = [];
-    g.paddleX = [ASTRO_X, ASTRO_X];
-    g.paddleTargetX = ASTRO_X;
-    g.paddleRecoil = [0, 0];
-    g.paddleShield = [0, 0];
-    g.cometaArmado = [false, false];
-    g.golpes = [0, 0];
-    g.vidaAstro = vidaAstroMax;
+    g.playerX = ARENA_W / 2;
+    g.playerY = PLAYER_BASE_Y;
+    g.playerTargetX = ARENA_W / 2;
+    g.playerTargetY = PLAYER_BASE_Y;
+    g.playerVx = 0;
+    g.playerRecoil = 0;
+    g.playerBlockFlash = 0;
+    g.rivalX = ARENA_W / 2;
+    g.rivalY = RIVAL_BASE_Y;
+    g.rivalVx = 0;
+    g.rivalDirX = 1;
+    g.rivalDirY = 0;
+    g.rivalRecoil = 0;
+    g.rivalBlockFlash = 0;
+    g.rivalPowerCd = 2.6;
+    g.aimX = ARENA_W / 2;
+    g.aimY = RIVAL_BASE_Y;
+    g.aimLockMode = false;
+    g.hp = [hpMax, hpMax];
+    g.orbHitsVerde = [0, 0];
+    g.orbHitsMorado = [0, 0];
+    g.escudo = [0, 0];
+    g.rafaga = [0, 0];
+    g.gemelas = [0, 0];
+    g.poderesGuardados = [[], []];
+    g.coberturasRotas = [0, 0];
+    g.fireCd = [0.2, 0.7];
+    g.danioInfligido = [0, 0];
     g.obstaculosRotos = 0;
-    g.ultimoGolpeador = quienInicia;
-    g.astroFlash = 0;
-    g.astroPulse = 0;
+    g.curse = null;
     g.shake = 0;
     g.hitStop = 0;
     g.flashAlpha = 0;
-    g.curse = null;
-    g.aiPowerCooldown = 2.6;
+    g.respawnTimer = 2.6;
+    g.powerRespawnTimer = 4.8;
 
-    // 1 uso de cada poder elegido por duelo
-    const usosIni: Partial<Record<PowerId, number>> = {};
-    for (const p of poderesRef.current) usosIni[p] = 1;
-    g.usos = [{ ...usosIni }, { ...usosIni }];
-
-    spawnStar(quienInicia, false, ASTRO_X + (Math.random() - 0.5) * 30, undefined, (Math.random() - 0.5) * 0.42);
-    setNumeroAsalto(asaltoNum);
+    setNumeroAsalto(numAsalto);
     etapaRef.current = 'JUGANDO';
     setEtapa('JUGANDO');
     reproducirSonido('fase', sonidoRef.current);
     syncHud();
   };
 
-  const activarPoder = (jugador: 0 | 1, powerId: PowerId, gratis = false) => {
-    const g = gameRef.current;
+  const usarCartaBonus = (id: 'aumento' | 'proteccion') => {
     if (etapaRef.current !== 'JUGANDO') return;
-    if (!gratis) {
-      const disp = g.usos[jugador][powerId] ?? 0;
-      if (disp <= 0) return;
-      g.usos[jugador][powerId] = 0;
-    }
-
-    const col = jugador === 0 ? colorHumano : colorRival;
-    const colSoft = jugador === 0 ? colorHumanoSoft : colorRivalSoft;
-    const py = jugador === 0 ? PADDLE_Y_BOTTOM : PADDLE_Y_TOP;
-
-    if (powerId === 'cometa') {
-      let potenciadas = 0;
-      for (const s of g.stars) {
-        if (s.owner === jugador && !s.cometa) {
-          s.cometa = true;
-          s.pierceLeft = 1;
-          const mag = Math.hypot(s.vx, s.vy);
-          const target = Math.min(MAX_SPEED, Math.max(mag * 1.38, 660));
-          if (mag > 1) {
-            s.vx = (s.vx / mag) * target;
-            s.vy = (s.vy / mag) * target;
-          }
-          spawnBurst(s.x, s.y, colSoft, 16, 70, 220, true);
-          potenciadas += 1;
-        }
-      }
-      if (potenciadas === 0) g.cometaArmado[jugador] = true;
-      reproducirSonido('poder_astral', sonidoRef.current);
-      spawnFloatingText(
-        g.paddleX[jugador],
-        jugador === 0 ? py - 46 : py + 46,
-        potenciadas > 0 ? '¡COMETA!' : 'Cometa listo',
-        colSoft,
-        true
-      );
-    } else if (powerId === 'gemelas') {
-      const base = g.stars[0];
-      const bx = base ? base.x : g.paddleX[jugador];
-      const by = base ? base.y : jugador === 0 ? py - 34 : py + 34;
-      const vxBias = base && base.vx > 0 ? -0.45 : 0.45;
-      spawnStar(jugador, true, bx, by, vxBias);
-      spawnBurst(bx, by, col, 20, 60, 240, true);
-      reproducirSonido('poder_astral', sonidoRef.current);
-      spawnFloatingText(bx, by - 22, '¡GEMELAS!', colSoft, true);
-    } else if (powerId === 'escudo') {
-      g.paddleShield[jugador] = 6.5;
-      spawnBurst(g.paddleX[jugador], py, colSoft, 18, 45, 180, true);
-      reproducirSonido('escudo', sonidoRef.current);
-      spawnFloatingText(
-        g.paddleX[jugador],
-        jugador === 0 ? py - 48 : py + 48,
-        '¡TRAMPOLÍN+!',
-        colSoft,
-        true
-      );
-    } else if (powerId === 'muralla') {
-      const nuevos = crearMurallaSemicircularDoble(jugador, g.nextObsId);
-      g.nextObsId += nuevos.length + 2;
-      g.obstacles.push(...nuevos);
-      for (const m of nuevos) {
-        spawnBurst(m.x, m.y, colSoft, 6, 30, 110, false);
-      }
-      reproducirSonido('escudo', sonidoRef.current);
-      spawnFloatingText(
-        ASTRO_X,
-        jugador === 0 ? ASTRO_Y - 120 : ASTRO_Y + 120,
-        '¡MURALLA DOBLE!',
-        colSoft,
-        true
-      );
-    }
-    syncHud();
-  };
-
-  const usarSobrecargaCarta = (id: 'aumento' | 'proteccion') => {
-    if (etapaRef.current !== 'JUGANDO') return;
+    const g = gRef.current;
     if (id === 'aumento' && cantAumento > 0) {
       onCartaCielo('aumento');
-      activarPoder(0, 'cometa', true);
+      const rem = Math.max(0, CARGA_MAX - totalCharge(0));
+      const add = Math.min(3, rem);
+      if (g.orbActiveSide === 0) {
+        g.orbHitsVerde[0] += Math.min(add, 2);
+        g.orbHitsMorado[0] += Math.max(0, add - 2);
+      } else {
+        g.orbHitsMorado[0] += Math.min(add, 2);
+        g.orbHitsVerde[0] += Math.max(0, add - 2);
+      }
+      spawnBurst(g.playerX, g.playerY - 30, colorHSoft, 18, 50, 210, true);
+      spawnText(g.playerX, g.playerY - 72, `+${add || 3} CARGA ASTRAL`, colorHSoft, true);
+      reproducirSonido('poder_astral', sonidoRef.current);
+      syncHud();
     } else if (id === 'proteccion' && cantProteccion > 0) {
       onCartaCielo('proteccion');
-      activarPoder(0, 'escudo', true);
+      g.escudo[0] = Math.min(8, g.escudo[0] + 4);
+      spawnBurst(ARENA_W / 2, ARENA_H - 46, '#6ee7b7', 16, 45, 180, true);
+      spawnText(g.playerX, g.playerY - 72, '+4 ESCUDO ORBE', '#6ee7b7', true);
+      reproducirSonido('escudo', sonidoRef.current);
+      syncHud();
     }
   };
 
-  // Teclado: A/D o Flechas Izq/Der, Q/1 Poder 1, E/2 Poder 2, Espacio en duelo de voto
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const k = e.key.toLowerCase();
       if (k === 'arrowleft' || k === 'a') {
         e.preventDefault();
-        gameRef.current.keys.left = true;
-        gameRef.current.pointerActive = false;
+        gRef.current.keys.left = true;
+        gRef.current.pointerActive = false;
       } else if (k === 'arrowright' || k === 'd') {
         e.preventDefault();
-        gameRef.current.keys.right = true;
-        gameRef.current.pointerActive = false;
-      } else if (k === 'q' || k === '1') {
-        const p0 = poderesRef.current[0];
-        if (p0 && etapaRef.current === 'JUGANDO') activarPoder(0, p0);
-      } else if (k === 'e' || k === '2') {
-        const p1 = poderesRef.current[1];
-        if (p1 && etapaRef.current === 'JUGANDO') activarPoder(0, p1);
-      } else if (k === ' ' || k === 'enter') {
-        if (etapaRef.current === 'DUELO_VOTO' && dueloActiveRef.current) {
-          e.preventDefault();
-          resolverDueloEstrella();
-        }
+        gRef.current.keys.right = true;
+        gRef.current.pointerActive = false;
+      } else if (k === 'arrowup' || k === 'w') {
+        e.preventDefault();
+        gRef.current.keys.up = true;
+        gRef.current.pointerActive = false;
+      } else if (k === 'arrowdown' || k === 's') {
+        e.preventDefault();
+        gRef.current.keys.down = true;
+        gRef.current.pointerActive = false;
+      } else if (k === ' ') {
+        e.preventDefault();
+        if (!gRef.current.keys.fire) gRef.current.fireCd[0] = 0;
+        gRef.current.keys.fire = true;
+      } else if (k === 'e' || k === 'shift' || k === 'q') {
+        e.preventDefault();
+        lanzarEspecial(0);
+      } else if (k === '1') {
+        e.preventDefault();
+        usarPoderGuardado(0, 0);
+      } else if (k === '2') {
+        e.preventDefault();
+        usarPoderGuardado(0, 1);
+      } else if (k === '3') {
+        e.preventDefault();
+        usarPoderGuardado(0, 2);
       }
     };
     const onKeyUp = (e: KeyboardEvent) => {
       const k = e.key.toLowerCase();
-      if (k === 'arrowleft' || k === 'a') gameRef.current.keys.left = false;
-      if (k === 'arrowright' || k === 'd') gameRef.current.keys.right = false;
+      if (k === 'arrowleft' || k === 'a') gRef.current.keys.left = false;
+      if (k === 'arrowright' || k === 'd') gRef.current.keys.right = false;
+      if (k === 'arrowup' || k === 'w') gRef.current.keys.up = false;
+      if (k === 'arrowdown' || k === 's') gRef.current.keys.down = false;
+      if (k === ' ') gRef.current.keys.fire = false;
     };
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('keyup', onKeyUp);
@@ -876,7 +1083,6 @@ export const AstralTennisBattle: React.FC<AstralTennisBattleProps> = ({
     };
   });
 
-  // Bucle principal de renderizado y física vertical a 60fps
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
@@ -894,108 +1100,132 @@ export const AstralTennisBattle: React.FC<AstralTennisBattleProps> = ({
     let rafId = 0;
     let lastTime = performance.now();
 
-    const triggerAstroExplosion = () => {
-      const g = gameRef.current;
-      etapaRef.current = 'EXPLOSION';
-      setEtapa('EXPLOSION');
-      g.explosionTimer = reducirRef.current ? 1.15 : 2.0;
-      g.flashAlpha = 0.9;
-      g.shake = reducirRef.current ? 5 : 22;
-      g.stars = [];
-      spawnBurst(ASTRO_X, ASTRO_Y, colorAstroCore, 54, 80, 440, true);
-      spawnBurst(ASTRO_X, ASTRO_Y, colorAstro, 58, 120, 500, true);
-      spawnBurst(ASTRO_X, ASTRO_Y, '#ffffff', 30, 40, 290, false);
-      reproducirSonido('explosion_astro', sonidoRef.current);
-      syncHud();
-    };
+    const applyDamageToLifeOrb = (
+      victim: 0 | 1,
+      baseDmg: number,
+      hx: number,
+      hy: number,
+      isSpecial: boolean,
+      isGiant: boolean,
+      hitCenterNode: boolean
+    ) => {
+      const g = gRef.current;
+      const attacker: 0 | 1 = victim === 0 ? 1 : 0;
+      const bonusCrit = isSpecial && hitCenterNode ? CENTER_ABILITY_BONUS : 0;
+      let dmg = baseDmg + bonusCrit;
+      const isCrit = bonusCrit > 0;
+      const mainCol = isCrit ? '#fef08a' : isGiant ? '#a855f7' : attacker === 0 ? colorH : colorR;
+      const softCol = isCrit ? '#ffffff' : isGiant ? '#e9d5ff' : attacker === 0 ? colorHSoft : colorRSoft;
 
-    const hitAstro = (star: StarEntity) => {
-      const g = gameRef.current;
-      const owner = star.owner;
-      const impactos = star.cometa ? 2 : 1;
-      const aplicados = Math.min(g.vidaAstro, impactos);
-      g.vidaAstro = Math.max(0, g.vidaAstro - aplicados);
-      g.golpes[owner] += aplicados;
-      g.ultimoGolpeador = owner;
-      g.astroFlash = 1;
-      g.astroPulse = 1;
-      g.shake = Math.max(g.shake, reducirRef.current ? 3 : star.cometa ? 12 : 7);
-      g.hitStop = reducirRef.current ? 0 : star.cometa ? 0.045 : 0.024;
+      if (g.escudo[victim] > 0) {
+        const block = Math.min(g.escudo[victim], dmg);
+        g.escudo[victim] -= block;
+        dmg -= block;
+        spawnBurst(hx, hy, '#6ee7b7', 16, 50, 210, true);
+        spawnText(hx, hy + (victim === 0 ? -24 : 24), `Escudo -${block}`, '#6ee7b7');
+        reproducirSonido('escudo', sonidoRef.current);
+      }
 
-      const color = owner === 0 ? colorHumanoSoft : colorRivalSoft;
-      spawnBurst(star.x, star.y, color, star.cometa ? 26 : 16, 70, 270, true);
-      spawnFloatingText(
-        ASTRO_X + (Math.random() - 0.5) * 44,
-        ASTRO_Y + (owner === 0 ? -ASTRO_RADIUS - 14 : ASTRO_RADIUS + 14),
-        `+${aplicados}`,
-        color,
-        true
-      );
-      reproducirSonido('golpe_astro', sonidoRef.current);
+      g.lifeOrbFlash[victim] = isSpecial ? 1.5 : 0.85;
 
-      star.cometa = false;
-      star.pierceLeft = 0;
+      if (isSpecial) {
+        g.impacts.push({
+          x: hx,
+          y: hy,
+          t: 0,
+          dur: isCrit ? 0.86 : isGiant ? 0.78 : 0.66,
+          color: mainCol,
+          soft: softCol,
+          isSpecial: true,
+          giant: isGiant || isCrit,
+          critical: isCrit,
+        });
+        g.flashColor = softCol;
+        g.flashAlpha = Math.max(g.flashAlpha, reducirRef.current ? 0.25 : isCrit ? 0.66 : isGiant ? 0.58 : 0.48);
+        g.shake = Math.max(g.shake, reducirRef.current ? 5 : isCrit ? 30 : isGiant ? 25 : 20);
+        g.hitStop = reducirRef.current ? 0 : isCrit ? 0.12 : 0.088;
+        spawnBurst(hx, hy, softCol, isCrit ? 58 : 42, 95, isCrit ? 460 : 380, true);
+        spawnBurst(hx, hy, '#ffffff', 26, 55, 310, false);
+      }
 
-      if (g.vidaAstro <= 0) {
-        triggerAstroExplosion();
+      if (dmg <= 0) {
+        syncHud();
         return;
+      }
+
+      g.hp[victim] = Math.max(0, g.hp[victim] - dmg);
+      g.danioInfligido[attacker] += dmg;
+      g.ultimoGolpeador = attacker;
+
+      if (!isSpecial) {
+        g.shake = Math.max(g.shake, reducirRef.current ? 2 : 6.5);
+        g.hitStop = reducirRef.current ? 0 : 0.015;
+        spawnBurst(hx, hy, victim === 0 ? '#fda4af' : colorHSoft, 14, 60, 195, true);
+        g.impacts.push({
+          x: hx,
+          y: hy,
+          t: 0,
+          dur: 0.28,
+          color: mainCol,
+          soft: softCol,
+          isSpecial: false,
+          giant: false,
+          critical: false,
+        });
+      }
+
+      spawnText(
+        hx,
+        hy + (victim === 0 ? -42 : 42),
+        isCrit ? `-${dmg} ¡NÚCLEO +3!` : isSpecial ? `-${dmg} ¡IMPACTO!` : `-${dmg}`,
+        isCrit ? '#fef08a' : isSpecial ? '#fffbeb' : victim === 0 ? '#fda4af' : colorHSoft,
+        isSpecial,
+        isSpecial
+      );
+      reproducirSonido(isSpecial ? 'explosion_astro' : 'golpe_astro', sonidoRef.current);
+
+      if (g.hp[victim] <= 0) {
+        etapaRef.current = 'KO_ASALTO';
+        setEtapa('KO_ASALTO');
+        g.koTimer = reducirRef.current ? 0.95 : 1.65;
+        g.koVictim = victim;
+        g.projectiles = [];
+        g.flashColor = victim === 0 ? colorHSoft : colorRSoft;
+        g.flashAlpha = 0.8;
+        g.shake = reducirRef.current ? 5 : 28;
+        spawnBurst(ARENA_W / 2, victim === 0 ? ARENA_H - 36 : 36, victim === 0 ? colorHSoft : colorRSoft, 64, 95, 480, true);
+        spawnBurst(ARENA_W / 2, victim === 0 ? ARENA_H - 36 : 36, '#ffffff', 36, 40, 300, false);
+        reproducirSonido('explosion_astro', sonidoRef.current);
       }
       syncHud();
     };
 
-    const activarMaldicion = (curse: CurseId, quienRompio: 0 | 1, ox: number, oy: number) => {
-      const g = gameRef.current;
-      const duracion = 5.2;
-      g.curse = {
-        id: curse,
-        afectado: curse === 'controles_invertidos' ? quienRompio : 'todos',
-        tiempo: duracion,
-        maxTiempo: duracion,
-      };
-      g.shake = Math.max(g.shake, 10);
-      spawnBurst(ox, oy, '#c084fc', 26, 60, 280, true);
-      spawnBurst(ox, oy, '#f43f5e', 16, 50, 210, false);
-      reproducirSonido('golpe_astro', sonidoRef.current);
-      spawnFloatingText(
-        ox,
-        oy - 14,
-        curse === 'controles_invertidos'
-          ? '¡CONTROLES INVERTIDOS!'
-          : curse === 'velocidad_astral'
-            ? '¡TORMENTA VELOZ!'
-            : '¡NIEBLA ECLIPSE!',
-        '#f5d0fe',
-        true
-      );
-    };
-
     const update = (rawDt: number) => {
-      const g = gameRef.current;
+      const g = gRef.current;
       const dt = Math.min(0.032, rawDt);
       g.time += dt;
 
-      // Estrellas fugaces de fondo
       g.meteorTimer -= dt;
       if (g.meteorTimer <= 0 && !reducirRef.current) {
-        g.meteorTimer = 2.1 + Math.random() * 2.8;
+        g.meteorTimer = 1.8 + Math.random() * 2.4;
         const fromLeft = Math.random() < 0.5;
-        g.shootingStars.push({
-          x: fromLeft ? -20 : ARENA_W + 20,
-          y: 60 + Math.random() * (ARENA_H * 0.55),
-          vx: (fromLeft ? 1 : -1) * (290 + Math.random() * 210),
-          vy: 140 + Math.random() * 140,
-          len: 52 + Math.random() * 44,
+        g.bgMeteors.push({
+          x: fromLeft ? -30 : ARENA_W + 30,
+          y: 60 + Math.random() * 520,
+          vx: (fromLeft ? 1 : -1) * (245 + Math.random() * 190),
+          vy: 130 + Math.random() * 110,
+          len: 54 + Math.random() * 48,
           life: 1.4,
           maxLife: 1.4,
           color: Math.random() < 0.5 ? '#fde68a' : '#bae6fd',
         });
       }
-      for (let i = g.shootingStars.length - 1; i >= 0; i--) {
-        const ms = g.shootingStars[i];
-        ms.life -= dt;
-        ms.x += ms.vx * dt;
-        ms.y += ms.vy * dt;
-        if (ms.life <= 0) g.shootingStars.splice(i, 1);
+      for (let i = g.bgMeteors.length - 1; i >= 0; i--) {
+        const m = g.bgMeteors[i];
+        m.life -= dt;
+        m.x += m.vx * dt;
+        m.y += m.vy * dt;
+        if (m.life <= 0) g.bgMeteors.splice(i, 1);
       }
 
       if (g.hitStop > 0) {
@@ -1003,14 +1233,26 @@ export const AstralTennisBattle: React.FC<AstralTennisBattleProps> = ({
         return;
       }
 
-      g.shake = Math.max(0, g.shake - dt * 32);
-      g.flashAlpha = Math.max(0, g.flashAlpha - dt * 1.15);
-      g.astroFlash = Math.max(0, g.astroFlash - dt * 3.8);
-      g.astroPulse = Math.max(0, g.astroPulse - dt * 2.8);
-      g.paddleRecoil[0] = Math.max(0, g.paddleRecoil[0] - dt * 6);
-      g.paddleRecoil[1] = Math.max(0, g.paddleRecoil[1] - dt * 6);
+      g.shake = Math.max(0, g.shake - dt * 34);
+      g.flashAlpha = Math.max(0, g.flashAlpha - dt * 1.6);
+      g.playerRecoil = Math.max(0, g.playerRecoil - dt * 6.5);
+      g.rivalRecoil = Math.max(0, g.rivalRecoil - dt * 6.5);
+      g.playerBlockFlash = Math.max(0, g.playerBlockFlash - dt * 4.5);
+      g.rivalBlockFlash = Math.max(0, g.rivalBlockFlash - dt * 4.5);
+      g.lifeOrbFlash[0] = Math.max(0, g.lifeOrbFlash[0] - dt * 3.0);
+      g.lifeOrbFlash[1] = Math.max(0, g.lifeOrbFlash[1] - dt * 3.0);
+      for (const side of [0, 1] as const) {
+        for (const n of g.lifeNodes[side]) {
+          n.hitFlash = Math.max(0, n.hitFlash - dt * 4.0);
+        }
+      }
 
-      // Partículas
+      for (let i = g.impacts.length - 1; i >= 0; i--) {
+        const imp = g.impacts[i];
+        imp.t += dt;
+        if (imp.t >= imp.dur) g.impacts.splice(i, 1);
+      }
+
       for (let i = g.particles.length - 1; i >= 0; i--) {
         const p = g.particles[i];
         p.life -= dt;
@@ -1018,19 +1260,14 @@ export const AstralTennisBattle: React.FC<AstralTennisBattleProps> = ({
           g.particles.splice(i, 1);
           continue;
         }
-        if (p.ring) {
-          p.size += dt * (etapaRef.current === 'EXPLOSION' ? 350 : 180);
-          p.alpha = p.life / p.maxLife;
-        } else {
+        if (p.ring) p.size += dt * 240;
+        else {
           p.x += p.vx * dt;
           p.y += p.vy * dt;
-          p.vx *= 0.96;
-          p.vy *= 0.96;
-          p.alpha = p.life / p.maxLife;
+          p.vx *= 0.95;
+          p.vy *= 0.95;
         }
       }
-
-      // Textos flotantes
       for (let i = g.texts.length - 1; i >= 0; i--) {
         const t = g.texts[i];
         t.life -= dt;
@@ -1041,45 +1278,85 @@ export const AstralTennisBattle: React.FC<AstralTennisBattleProps> = ({
         t.y += t.vy * dt;
         t.vy *= 0.94;
       }
-
-      for (const o of g.obstacles) {
-        if (o.hitFlash > 0) o.hitFlash = Math.max(0, o.hitFlash - dt * 5);
+      for (let i = g.sparks.length - 1; i >= 0; i--) {
+        const sp = g.sparks[i];
+        sp.t += dt;
+        if (sp.t >= sp.dur) g.sparks.splice(i, 1);
       }
 
-      if (etapaRef.current === 'EXPLOSION') {
-        g.explosionTimer -= dt;
-        if (Math.random() < (reducirRef.current ? 0.12 : 0.34) && g.explosionTimer > 0.5) {
-          spawnBurst(
-            ASTRO_X + (Math.random() - 0.5) * 90,
-            ASTRO_Y + (Math.random() - 0.5) * 90,
-            Math.random() < 0.5 ? colorAstro : colorAstroCore,
-            6,
-            40,
-            230
-          );
+      // Movimiento orbital de los orbes Verde (Doble) y Morado (Gigante) en óvalo aplastado
+      g.orbOrbitAngle += dt * ORB_ORBIT_SPEED;
+      const orbAngles = [g.orbOrbitAngle, g.orbOrbitAngle + Math.PI];
+      g.sideOrbs.forEach((orb, idx) => {
+        orb.x = ARENA_W / 2 + Math.cos(orbAngles[idx]) * ORB_ORBIT_RX;
+        orb.y = MID_Y + Math.sin(orbAngles[idx]) * ORB_ORBIT_RY;
+        orb.hitFlash = Math.max(0, orb.hitFlash - dt * 4.5);
+        orb.recoil = Math.max(0, orb.recoil - dt * 8);
+        orb.pulsePhase += dt * (orb.active ? 4.4 : 1.1);
+      });
+
+      // Obstáculos y bloques de poder patrullando por la zona central
+      for (const o of g.obstacles) {
+        if (o.hitFlash > 0) o.hitFlash = Math.max(0, o.hitFlash - dt * 5);
+
+        if (o.category === 'poder' && o.hp > 0) {
+          o.baseX += o.patrolVx * dt;
+          o.baseY += o.patrolVy * dt;
+          if (o.baseX < 130) {
+            o.baseX = 130;
+            o.patrolVx = Math.abs(o.patrolVx);
+          } else if (o.baseX > ARENA_W - 130) {
+            o.baseX = ARENA_W - 130;
+            o.patrolVx = -Math.abs(o.patrolVx);
+          }
+          if (o.baseY < MID_Y - 124) {
+            o.baseY = MID_Y - 124;
+            o.patrolVy = Math.abs(o.patrolVy);
+          } else if (o.baseY > MID_Y + 124) {
+            o.baseY = MID_Y + 124;
+            o.patrolVy = -Math.abs(o.patrolVy);
+          }
         }
-        if (g.explosionTimer <= 0) {
-          const g0 = g.golpes[0];
-          const g1 = g.golpes[1];
-          const ganadorAsalto: 0 | 1 = g0 === g1 ? ventajaEquinoccio : g0 > g1 ? 0 : 1;
+
+        const stiffness = o.category === 'muralla' ? 54 : 26;
+        const damping = o.category === 'muralla' ? 10 : 6.2;
+        o.vx += (-o.ox * stiffness - o.vx * damping) * dt;
+        o.vy += (-o.oy * stiffness - o.vy * damping) * dt;
+        o.ox += o.vx * dt;
+        o.oy += o.vy * dt;
+        o.angVel *= Math.exp(-5.5 * dt);
+        o.rot += (o.rotSpeed + o.angVel) * dt;
+        o.pulsePhase += dt * 3.0;
+        const driftX = o.driftAmp > 0 ? Math.sin(g.time * o.driftFreq + o.driftPhase) * o.driftAmp : 0;
+        const driftY = o.driftAmp > 0 ? Math.cos(g.time * o.driftFreq * 0.72 + o.driftPhase) * (o.driftAmp * 0.45) : 0;
+        o.x = clamp(o.baseX + driftX + o.ox, 114, ARENA_W - 114);
+        o.y = clamp(o.baseY + driftY + o.oy, 260, ARENA_H - 260);
+      }
+
+      if (etapaRef.current === 'KO_ASALTO') {
+        g.koTimer -= dt;
+        if (g.koTimer <= 0) {
+          const ganadorAsalto: 0 | 1 = g.koVictim === 1 ? 0 : 1;
+          const d0 = g.danioInfligido[0];
+          const d1 = g.danioInfligido[1];
           setVictoriasSerie((prev) => {
             const next: [number, number] = [
               prev[0] + (ganadorAsalto === 0 ? 1 : 0),
               prev[1] + (ganadorAsalto === 1 ? 1 : 0),
             ];
-            const finSerie = next[0] >= 2 || next[1] >= 2;
-            etapaRef.current = finSerie ? 'RESULTADO_FINAL' : 'RESULTADO_ASALTO';
-            setEtapa(finSerie ? 'RESULTADO_FINAL' : 'RESULTADO_ASALTO');
+            const fin = next[0] >= 2 || next[1] >= 2;
+            etapaRef.current = fin ? 'RESULTADO_FINAL' : 'RESULTADO_ASALTO';
+            setEtapa(fin ? 'RESULTADO_FINAL' : 'RESULTADO_ASALTO');
             return next;
           });
           setTotalesSerie((prev) => ({
-            golpes0: prev.golpes0 + g0,
-            golpes1: prev.golpes1 + g1,
+            danio0: prev.danio0 + d0,
+            danio1: prev.danio1 + d1,
             obstaculosRotos: prev.obstaculosRotos + g.obstaculosRotos,
-            ultimoGanadorAsalto: ganadorAsalto,
+            ultimoGanador: ganadorAsalto,
             ultimoGolpeador: g.ultimoGolpeador,
-            golpesAsalto0: g0,
-            golpesAsalto1: g1,
+            asaltoDanio0: d0,
+            asaltoDanio1: d1,
           }));
           syncHud();
         }
@@ -1088,276 +1365,417 @@ export const AstralTennisBattle: React.FC<AstralTennisBattleProps> = ({
 
       if (etapaRef.current !== 'JUGANDO') return;
 
-      // Actualizar maldiciones y escudos
+      // Alternancia cada 3s entre el Orbe Verde (Doble) y el Morado (Gigante)
+      g.orbToggleTimer -= dt;
+      if (g.orbToggleTimer <= 0) {
+        g.orbToggleTimer = ORB_TOGGLE_INTERVAL;
+        g.orbActiveSide = g.orbActiveSide === 0 ? 1 : 0;
+        g.sideOrbs[0].active = g.orbActiveSide === 0;
+        g.sideOrbs[1].active = g.orbActiveSide === 1;
+        const activeOrb = g.sideOrbs[g.orbActiveSide];
+        const col = activeOrb.side === 0 ? '#6ee7b7' : '#d8b4fe';
+        spawnBurst(activeOrb.x, activeOrb.y, col, 16, 40, 170, true);
+        spawnText(
+          clamp(activeOrb.x, 120, ARENA_W - 120),
+          activeOrb.y - 46,
+          activeOrb.side === 0 ? 'VERDE · DOBLE' : 'MORADO · GIGANTE',
+          col
+        );
+      }
+
+      g.rafaga[0] = Math.max(0, g.rafaga[0] - dt);
+      g.rafaga[1] = Math.max(0, g.rafaga[1] - dt);
+      g.gemelas[0] = Math.max(0, g.gemelas[0] - dt);
+      g.gemelas[1] = Math.max(0, g.gemelas[1] - dt);
       if (g.curse) {
         g.curse.tiempo -= dt;
         if (g.curse.tiempo <= 0) {
           g.curse = null;
-          spawnFloatingText(ASTRO_X, ASTRO_Y - 82, 'Maldición disipada', '#cbd5e1');
-        }
-      }
-      g.paddleShield[0] = Math.max(0, g.paddleShield[0] - dt);
-      g.paddleShield[1] = Math.max(0, g.paddleShield[1] - dt);
-
-      const controlesInvertidos0 =
-        g.curse?.id === 'controles_invertidos' && g.curse.afectado === 0;
-      const controlesInvertidos1 =
-        g.curse?.id === 'controles_invertidos' && g.curse.afectado === 1;
-
-      // Movimiento humano (horizontal, con inversión si tiene maldición)
-      const padW0 = g.paddleShield[0] > 0 ? PADDLE_BOOST_W : PADDLE_BASE_W;
-      const keySpeed = 490;
-      const moveLeft = controlesInvertidos0 ? g.keys.right : g.keys.left;
-      const moveRight = controlesInvertidos0 ? g.keys.left : g.keys.right;
-      if (moveLeft) g.paddleTargetX = g.paddleX[0] - keySpeed * dt;
-      if (moveRight) g.paddleTargetX = g.paddleX[0] + keySpeed * dt;
-      g.paddleTargetX = clamp(g.paddleTargetX, padW0 / 2 + 14, ARENA_W - padW0 / 2 - 14);
-      g.paddleX[0] += (g.paddleTargetX - g.paddleX[0]) * Math.min(1, dt * (g.pointerActive ? 22 : 28));
-
-      // IA rival (parte superior)
-      const padW1 = g.paddleShield[1] > 0 ? PADDLE_BOOST_W : PADDLE_BASE_W;
-      g.aiTimer -= dt;
-      g.aiPowerCooldown -= dt;
-      if (g.aiTimer <= 0) {
-        g.aiTimer = 0.4;
-        g.aiWander = (Math.random() - 0.5) * Math.max(20, 52 - faseRef.current * 8);
-      }
-      if (g.aiPowerCooldown <= 0) {
-        const dispIA = poderesRef.current.filter((p) => (g.usos[1][p] ?? 0) > 0);
-        if (dispIA.length > 0) {
-          g.aiPowerCooldown = 3.8 + Math.random() * 2.5;
-          const elegido = dispIA[Math.floor(Math.random() * dispIA.length)];
-          activarPoder(1, elegido);
-        } else {
-          g.aiPowerCooldown = 10;
+          spawnText(ARENA_W / 2, MID_Y, 'Maldición disipada', '#cbd5e1');
         }
       }
 
-      let tracked = g.stars[0] ?? null;
-      let bestScore = Infinity;
-      for (const s of g.stars) {
-        const dist = s.vy < 0 ? s.y - PADDLE_Y_TOP : s.y - PADDLE_Y_TOP + 520;
-        if (dist < bestScore) {
-          bestScore = dist;
-          tracked = s;
+      // Movimiento del jugador (se congela completamente mientras mantienes presionado sobre él para apuntar)
+      const inv0 = g.curse?.id === 'controles_invertidos' && g.curse.afectado === 0;
+      if (!g.aimLockMode) {
+        const keySpd = 415;
+        const moveL = inv0 ? g.keys.right : g.keys.left;
+        const moveR = inv0 ? g.keys.left : g.keys.right;
+        const moveU = inv0 ? g.keys.down : g.keys.up;
+        const moveD = inv0 ? g.keys.up : g.keys.down;
+        if (moveL) g.playerTargetX = g.playerX - keySpd * dt;
+        if (moveR) g.playerTargetX = g.playerX + keySpd * dt;
+        if (moveU) g.playerTargetY = g.playerY - keySpd * dt;
+        if (moveD) g.playerTargetY = g.playerY + keySpd * dt;
+        g.playerTargetX = clamp(g.playerTargetX, 68, ARENA_W - 68);
+        g.playerTargetY = clamp(g.playerTargetY, PLAYER_MIN_Y, PLAYER_MAX_Y);
+        const prevPx = g.playerX;
+        const followRate = g.pointerActive ? 15 : 22;
+        g.playerX += (g.playerTargetX - g.playerX) * Math.min(1, dt * followRate);
+        g.playerY += (g.playerTargetY - g.playerY) * Math.min(1, dt * followRate);
+        g.playerVx = (g.playerX - prevPx) / Math.max(dt, 0.001);
+      } else {
+        g.playerTargetX = g.playerX;
+        g.playerTargetY = g.playerY;
+        g.playerVx = 0;
+      }
+
+      // IA del rival: intenta INTERCEPTAR disparos fugaces para proteger su Orbe de la Vida
+      const inv1 = g.curse?.id === 'controles_invertidos' && g.curse.afectado === 1;
+      g.rivalStrafeTimer -= dt;
+      if (g.rivalStrafeTimer <= 0) {
+        g.rivalStrafeTimer = 0.85 + Math.random() * 1.05;
+        g.rivalDirX = Math.random() < 0.5 ? -1 : 1;
+        g.rivalDirY = (Math.random() - 0.5) * 1.0;
+      }
+      let guardPushX = 0;
+      let guardPushY = 0;
+      let nearestThreatDist = 9999;
+      for (const p of g.projectiles) {
+        if (p.owner === 0 && !p.special && p.vy < 0 && p.y < 360 && p.y > RIVAL_MIN_Y - 10) {
+          const d = Math.hypot(p.x - g.rivalX, p.y - g.rivalY);
+          if (d < nearestThreatDist) {
+            nearestThreatDist = d;
+            guardPushX = Math.sign(p.x - g.rivalX) * (Math.abs(p.x - g.rivalX) > 10 ? 1.25 : 0);
+            guardPushY = (RIVAL_BASE_Y - g.rivalY) * 0.02;
+          }
         }
       }
-      let aiTarget = tracked ? tracked.x + g.aiWander : ASTRO_X;
-      if (controlesInvertidos1) {
-        aiTarget = ARENA_W - aiTarget;
+      const prevRx = g.rivalX;
+      const rivalSpd = (165 + faseRef.current * 24) * (inv1 ? -1 : 1);
+      g.rivalX += (guardPushX !== 0 ? guardPushX : g.rivalDirX * 0.82) * rivalSpd * dt;
+      g.rivalY += (guardPushX !== 0 ? guardPushY : g.rivalDirY * 0.45) * rivalSpd * dt;
+      if (g.rivalX < 68) {
+        g.rivalX = 68;
+        g.rivalDirX = 1;
+      } else if (g.rivalX > ARENA_W - 68) {
+        g.rivalX = ARENA_W - 68;
+        g.rivalDirX = -1;
       }
-      const aiSpeed = 285 + faseRef.current * 34;
-      const diff = aiTarget - g.paddleX[1];
-      g.paddleX[1] += clamp(diff, -aiSpeed * dt, aiSpeed * dt);
-      g.paddleX[1] = clamp(g.paddleX[1], padW1 / 2 + 14, ARENA_W - padW1 / 2 - 14);
+      g.rivalY = clamp(g.rivalY, RIVAL_MIN_Y, RIVAL_MAX_Y);
+      g.rivalVx = (g.rivalX - prevRx) / Math.max(dt, 0.001);
 
-      const speedMult = g.curse?.id === 'velocidad_astral' ? 1.32 : 1;
+      g.rivalPowerCd -= dt;
+      if (g.poderesGuardados[1].length > 0 && g.rivalPowerCd <= 0) {
+        g.rivalPowerCd = 2.6 + Math.random() * 2.2;
+        const idxShield = g.poderesGuardados[1].indexOf('escudo');
+        const pickIdx =
+          g.hp[1] <= 14 && idxShield >= 0
+            ? idxShield
+            : Math.floor(Math.random() * g.poderesGuardados[1].length);
+        usarPoderGuardado(1, pickIdx);
+      }
 
-      // Actualización de estrellas
-      for (let i = g.stars.length - 1; i >= 0; i--) {
-        const s = g.stars[i];
-        s.hitCooldownAstro = Math.max(0, s.hitCooldownAstro - dt);
-        s.hitCooldownPad[0] = Math.max(0, s.hitCooldownPad[0] - dt);
-        s.hitCooldownPad[1] = Math.max(0, s.hitCooldownPad[1] - dt);
+      g.fireCd[0] -= dt;
+      const wantFire = autoFireRef.current || g.keys.fire || g.pointerDown;
+      if (wantFire && g.fireCd[0] <= 0) {
+        g.fireCd[0] = g.rafaga[0] > 0 ? SHOOT_COOLDOWN * 0.5 : SHOOT_COOLDOWN;
+        fireShootingStar(0);
+      }
 
-        if (s.extra) {
-          s.life -= dt;
-          if (s.life <= 0) {
-            spawnBurst(s.x, s.y, '#e2e8f0', 10, 30, 120);
-            g.stars.splice(i, 1);
+      g.fireCd[1] -= dt;
+      if (totalCharge(1) >= CARGA_MAX) {
+        lanzarEspecial(1);
+        g.fireCd[1] = 0.95;
+      } else if (g.fireCd[1] <= 0) {
+        const baseCd = Math.max(0.46, 0.72 - faseRef.current * 0.08);
+        g.fireCd[1] = g.rafaga[1] > 0 ? baseCd * 0.54 : baseCd;
+        fireShootingStar(1);
+      }
+
+      g.respawnTimer -= dt;
+      if (g.respawnTimer <= 0) {
+        g.respawnTimer = 2.9;
+        const coverCount = g.obstacles.filter((o) => o.hp > 0 && o.category === 'cobertura').length;
+        if (coverCount < 4) {
+          g.obstacles.push(spawnCoverObstacle(g.nextObsId++, Math.floor(Math.random() * 8)));
+        }
+      }
+      g.powerRespawnTimer -= dt;
+      if (g.powerRespawnTimer <= 0) {
+        g.powerRespawnTimer = 5.0;
+        const activePowers = g.obstacles.filter((o) => o.hp > 0 && o.category === 'poder');
+        if (activePowers.length < 3) {
+          g.obstacles.push(
+            spawnPowerOrb(
+              g.nextObsId++,
+              activePowers.length,
+              activePowers.map((p) => p.powerKind!).filter(Boolean)
+            )
+          );
+        }
+      }
+
+      // Proyectiles: rebote en bordes laterales (fugaz ×1, fuerte ∞ hasta salir arriba/abajo)
+      for (let i = g.projectiles.length - 1; i >= 0; i--) {
+        const p = g.projectiles[i];
+        p.x += p.vx * dt;
+        p.y += p.vy * dt;
+        if (p.special) p.rot += dt * 4.5;
+        p.trail.push({ x: p.x, y: p.y });
+        if (p.trail.length > (p.special ? 20 : 14)) p.trail.shift();
+
+        // Rebote en paredes laterales (¡también para la habilidad fuerte!)
+        if (p.x <= p.r + 8) {
+          if (p.bouncesLeft > 0) {
+            p.x = p.r + 8;
+            p.vx = Math.abs(p.vx);
+            p.bouncesLeft -= 1;
+            p.bounced = true;
+            p.rot = Math.atan2(p.vy, p.vx);
+            spawnBurst(
+              p.x,
+              p.y,
+              p.special ? (p.giant ? '#d8b4fe' : colorHSoft) : '#ffffff',
+              p.special ? 14 : 9,
+              45,
+              p.special ? 220 : 150,
+              p.special
+            );
+            if (p.special) g.shake = Math.max(g.shake, 5);
+          } else {
+            spawnBurst(p.x, p.y, p.owner === 0 ? colorH : colorR, 6, 25, 100);
+            g.projectiles.splice(i, 1);
+            continue;
+          }
+        } else if (p.x >= ARENA_W - p.r - 8) {
+          if (p.bouncesLeft > 0) {
+            p.x = ARENA_W - p.r - 8;
+            p.vx = -Math.abs(p.vx);
+            p.bouncesLeft -= 1;
+            p.bounced = true;
+            p.rot = Math.atan2(p.vy, p.vx);
+            spawnBurst(
+              p.x,
+              p.y,
+              p.special ? (p.giant ? '#d8b4fe' : colorHSoft) : '#ffffff',
+              p.special ? 14 : 9,
+              45,
+              p.special ? 220 : 150,
+              p.special
+            );
+            if (p.special) g.shake = Math.max(g.shake, 5);
+          } else {
+            spawnBurst(p.x, p.y, p.owner === 0 ? colorH : colorR, 6, 25, 100);
+            g.projectiles.splice(i, 1);
             continue;
           }
         }
 
-        // Sutil atracción orbital central para mantener duelos emocionantes
-        const oxA = ASTRO_X - s.x;
-        const oyA = ASTRO_Y - s.y;
-        const distA = Math.hypot(oxA, oyA);
-        if (distA > ASTRO_RADIUS + 18 && distA < 260) {
-          const pull = 36;
-          s.vx += (oxA / distA) * pull * dt;
-          s.vy += (oyA / distA) * pull * dt;
+        if (p.y < -95 || p.y > ARENA_H + 95) {
+          g.projectiles.splice(i, 1);
+          continue;
         }
 
-        const speed = Math.hypot(s.vx, s.vy);
-        const cap = (s.cometa ? MAX_SPEED + 70 : MAX_SPEED) * speedMult;
-        const floor = MIN_SPEED * speedMult;
-        if (speed > cap) {
-          s.vx = (s.vx / speed) * cap;
-          s.vy = (s.vy / speed) * cap;
-        } else if (speed < floor) {
-          s.vx = (s.vx / Math.max(speed, 1)) * floor;
-          s.vy = (s.vy / Math.max(speed, 1)) * floor;
-        }
+        // Colisión con orbes orbitales Verde/Morado (solo disparos fugaces)
+        let orbHandled = false;
+        if (!p.special) {
+          for (const orb of g.sideOrbs) {
+            const dx = p.x - orb.x;
+            const dy = p.y - orb.y;
+            const rr = p.r + orb.r;
+            if (dx * dx + dy * dy <= rr * rr) {
+              if (p.hitIds.has(-100 - orb.side)) continue;
+              p.hitIds.add(-100 - orb.side);
 
-        s.x += s.vx * dt;
-        s.y += s.vy * dt;
-
-        // Evitar que se quede casi horizontal eterna
-        if (Math.abs(s.vy) < 120) {
-          s.vy = (s.vy >= 0 ? 1 : -1) * 145;
-        }
-
-        s.trail.push({ x: s.x, y: s.y, cometa: s.cometa, owner: s.owner });
-        if (s.trail.length > (s.cometa ? 22 : 14)) s.trail.shift();
-
-        // Paredes laterales (NO cambian el color de la bola)
-        if (s.x - STAR_RADIUS < 12) {
-          s.x = 12 + STAR_RADIUS;
-          s.vx = Math.abs(s.vx) * 0.98;
-          spawnBurst(12, s.y, s.owner === 0 ? colorHumanoSoft : colorRivalSoft, 6, 30, 110);
-        } else if (s.x + STAR_RADIUS > ARENA_W - 12) {
-          s.x = ARENA_W - 12 - STAR_RADIUS;
-          s.vx = -Math.abs(s.vx) * 0.98;
-          spawnBurst(ARENA_W - 12, s.y, s.owner === 0 ? colorHumanoSoft : colorRivalSoft, 6, 30, 110);
-        }
-
-        // Paredes traseras (cuando no le pegas y toca tu pared -> cambia al color del rival)
-        if (s.y - STAR_RADIUS < 12) {
-          // Tocó la pared del rival (arriba) -> bola se vuelve del humano (0)
-          s.y = 12 + STAR_RADIUS;
-          s.vy = Math.abs(s.vy) * 0.94;
-          s.owner = 0;
-          s.cometa = false;
-          spawnBurst(s.x, 16, colorHumano, 12, 45, 160, true);
-        } else if (s.y + STAR_RADIUS > ARENA_H - 12) {
-          // Tocó tu pared (abajo) -> bola se vuelve del rival (1)
-          s.y = ARENA_H - 12 - STAR_RADIUS;
-          s.vy = -Math.abs(s.vy) * 0.94;
-          s.owner = 1;
-          s.cometa = false;
-          spawnBurst(s.x, ARENA_H - 16, colorRival, 12, 45, 160, true);
-        }
-
-        // Colisión con trampolines (cuando uno la toca -> cambia a su color)
-        for (const pIdx of [0, 1] as const) {
-          if (s.hitCooldownPad[pIdx] > 0) continue;
-          const px = g.paddleX[pIdx];
-          const py = pIdx === 0 ? PADDLE_Y_BOTTOM : PADDLE_Y_TOP;
-          const pw = g.paddleShield[pIdx] > 0 ? PADDLE_BOOST_W : PADDLE_BASE_W;
-          const movingToward = pIdx === 0 ? s.vy > 0 : s.vy < 0;
-          if (!movingToward) continue;
-
-          if (
-            Math.abs(s.x - px) <= pw / 2 + STAR_RADIUS + 4 &&
-            Math.abs(s.y - py) <= PADDLE_H / 2 + STAR_RADIUS + 4
-          ) {
-            const rel = clamp((s.x - px) / (pw / 2), -1, 1);
-            let outAngle = rel * 0.78;
-            const dirY = pIdx === 0 ? -1 : 1;
-            if (g.paddleShield[pIdx] > 0) {
-              const toAstroAngle = Math.atan2(ASTRO_X - s.x, dirY * (ASTRO_Y - s.y));
-              outAngle = outAngle * 0.42 + clamp(toAstroAngle, -0.58, 0.58) * 0.58;
+              if (orb.active) {
+                const prevTotal = totalCharge(p.owner);
+                if (prevTotal < CARGA_MAX) {
+                  if (orb.side === 0) g.orbHitsVerde[p.owner] += 1;
+                  else g.orbHitsMorado[p.owner] += 1;
+                }
+                const newTotal = totalCharge(p.owner);
+                orb.hitFlash = 1;
+                orb.recoil = 1;
+                const orbCol = orb.side === 0 ? '#6ee7b7' : '#d8b4fe';
+                spawnBurst(p.x, p.y, orbCol, 13, 45, 185, true);
+                g.sparks.push({
+                  x: orb.x,
+                  y: orb.y,
+                  target: p.owner,
+                  t: 0,
+                  dur: 0.42,
+                  color: orbCol,
+                });
+                if (p.owner === 0 && newTotal === CARGA_MAX && prevTotal < CARGA_MAX) {
+                  const tNow = getSpecialTrait(g.orbHitsVerde[0], g.orbHitsMorado[0]);
+                  const label =
+                    tNow === 'hibrido'
+                      ? 'DOBLE GIGANTE'
+                      : tNow === 'doble'
+                        ? 'DOBLE LISTO'
+                        : 'GIGANTE LISTO';
+                  spawnText(g.playerX, g.playerY - 82, `¡${label}!`, orbCol, true);
+                  reproducirSonido('poder_astral', sonidoRef.current);
+                } else if (p.owner === 0) {
+                  spawnText(
+                    clamp(orb.x, 110, ARENA_W - 110),
+                    orb.y - 30,
+                    `+1 ${orb.side === 0 ? 'V' : 'M'} (${newTotal}/${CARGA_MAX})`,
+                    orbCol
+                  );
+                  reproducirSonido('obstaculo_roto', sonidoRef.current);
+                }
+                orbHandled = true;
+                break;
+              } else {
+                orb.hitFlash = 0.55;
+                if (p.bouncesLeft > 0) {
+                  const dist = Math.max(0.01, Math.hypot(dx, dy));
+                  const nx = dx / dist;
+                  const ny = dy / dist;
+                  const dot = p.vx * nx + p.vy * ny;
+                  p.vx = p.vx - 2 * dot * nx;
+                  p.vy = p.vy - 2 * dot * ny;
+                  p.x = orb.x + nx * (rr + 2);
+                  p.y = orb.y + ny * (rr + 2);
+                  p.bouncesLeft -= 1;
+                  p.bounced = true;
+                  p.rot = Math.atan2(p.vy, p.vx);
+                  spawnBurst(p.x, p.y, '#94a3b8', 7, 30, 120);
+                } else {
+                  spawnBurst(p.x, p.y, '#64748b', 6, 25, 95);
+                  orbHandled = true;
+                  break;
+                }
+              }
             }
-            const boostSpeed = Math.min(
-              MAX_SPEED,
-              Math.max(MIN_SPEED + 60, Math.hypot(s.vx, s.vy) * 1.07)
-            );
-            s.y = py + dirY * (PADDLE_H / 2 + STAR_RADIUS + 6);
-            s.vx = Math.sin(outAngle) * boostSpeed;
-            s.vy = Math.cos(outAngle) * boostSpeed * dirY;
-            s.owner = pIdx;
-            s.hitCooldownPad[pIdx] = 0.14;
-            g.paddleRecoil[pIdx] = 1;
-
-            if (g.cometaArmado[pIdx]) {
-              g.cometaArmado[pIdx] = false;
-              s.cometa = true;
-              s.pierceLeft = 1;
-              s.vx *= 1.3;
-              s.vy *= 1.3;
-              spawnFloatingText(
-                px,
-                py + dirY * 34,
-                '¡COMETA!',
-                pIdx === 0 ? colorHumanoSoft : colorRivalSoft,
-                true
-              );
-            }
-            spawnBurst(s.x, s.y, pIdx === 0 ? colorHumanoSoft : colorRivalSoft, 12, 50, 200, true);
-            reproducirSonido('bounce_astral', sonidoRef.current);
+          }
+          if (orbHandled) {
+            g.projectiles.splice(i, 1);
+            continue;
           }
         }
 
-        // Colisión con obstáculos (incluye Muralla Doble aliada y Maldiciones)
+        // Colisión con obstáculos (habilidad fuerte los atraviesa todos)
+        let consumed = false;
         for (const o of g.obstacles) {
-          if (o.hp <= 0) continue;
-          const closestX = clamp(s.x, o.x - o.w / 2, o.x + o.w / 2);
-          const closestY = clamp(s.y, o.y - o.h / 2, o.y + o.h / 2);
-          const dx = s.x - closestX;
-          const dy = s.y - closestY;
-          if (dx * dx + dy * dy <= STAR_RADIUS * STAR_RADIUS) {
-            const dmg = s.cometa ? 2 : 1;
-            o.hp = Math.max(0, o.hp - dmg);
+          if (o.hp <= 0 || p.hitIds.has(o.id)) continue;
+          if (o.category === 'muralla' && o.duenoMuralla === p.owner) continue;
+
+          const dx = p.x - o.x;
+          const dy = p.y - o.y;
+          const rr = p.r + o.r;
+          if (dx * dx + dy * dy <= rr * rr) {
+            p.hitIds.add(o.id);
+            o.hp = Math.max(0, o.hp - p.dmg);
             o.hitFlash = 1;
 
-            if (o.kind === 'muralla_aliada' && o.duenoMuralla !== undefined) {
-              // Regla exacta: estos obstáculos ponen la bola del color del aliado y solo desaparecen rompiéndolos
-              s.owner = o.duenoMuralla;
-              const colMur = o.duenoMuralla === 0 ? colorHumanoSoft : colorRivalSoft;
-              spawnBurst(o.x, o.y, colMur, 18, 60, 240, true);
-              spawnFloatingText(o.x, o.y - 12, 'Color aliado', colMur);
-              reproducirSonido('obstaculo_roto', sonidoRef.current);
+            const pMag = Math.max(1, Math.hypot(p.vx, p.vy));
+            const impulse = p.special ? (p.giant ? 350 : 290) : o.category === 'muralla' ? 115 : 165;
+            o.vx += (p.vx / pMag) * impulse;
+            o.vy += (p.vy / pMag) * impulse;
+            o.angVel += (o.x - p.x >= 0 ? 1 : -1) * (p.special ? 6.0 : 3.1);
+
+            if (o.hp <= 0) {
               g.obstaculosRotos += 1;
-            } else if (o.hp <= 0) {
-              g.obstaculosRotos += 1;
-              if (o.kind === 'maldicion' && o.curse) {
-                activarMaldicion(o.curse, s.owner, o.x, o.y);
-              } else {
+              if (o.category === 'poder' && o.powerKind) {
+                otorgarPoder(p.owner, o.powerKind, o.x, o.y);
+              } else if (o.category === 'cobertura') {
                 spawnBurst(
                   o.x,
                   o.y,
-                  o.kind === 'cristal' ? '#bae6fd' : '#fcd34d',
+                  o.coverKind === 'planeta' ? '#a5b4fc' : o.coverKind === 'meteorito' ? '#fdba74' : '#fde047',
                   18,
-                  60,
-                  250,
+                  45,
+                  205,
                   true
                 );
+                g.coberturasRotas[p.owner] += 1;
+                if (g.coberturasRotas[p.owner] >= 2) {
+                  g.coberturasRotas[p.owner] = 0;
+                  const pool: PowerOrbKind[] = ['cometa', 'gemelas', 'escudo', 'muralla', 'maldicion'];
+                  otorgarPoder(p.owner, pool[Math.floor(Math.random() * pool.length)], o.x, o.y);
+                } else if (p.owner === 0) {
+                  reproducirSonido('obstaculo_roto', sonidoRef.current);
+                }
+              } else if (o.category === 'muralla') {
+                spawnBurst(o.x, o.y, o.duenoMuralla === 0 ? colorH : colorR, 12, 35, 145);
                 reproducirSonido('obstaculo_roto', sonidoRef.current);
               }
             } else {
-              spawnBurst(closestX, closestY, '#e2e8f0', 8, 40, 140);
-              reproducirSonido('bounce_astral', sonidoRef.current);
+              spawnBurst(p.x, p.y, o.category === 'poder' && o.powerKind ? POWER_META[o.powerKind].color : '#e2e8f0', 7, 30, 125);
             }
 
-            if (s.cometa && s.pierceLeft > 0) {
-              s.pierceLeft -= 1;
-              spawnFloatingText(o.x, o.y - 16, '¡Perfora!', colorAstroCore);
-            } else {
-              const overlapX = o.w / 2 + STAR_RADIUS - Math.abs(s.x - o.x);
-              const overlapY = o.h / 2 + STAR_RADIUS - Math.abs(s.y - o.y);
-              if (overlapX < overlapY) {
-                s.vx = -s.vx;
-                s.x += (s.x < o.x ? -1 : 1) * (overlapX + 2);
-              } else {
-                s.vy = -s.vy;
-                s.y += (s.y < o.y ? -1 : 1) * (overlapY + 2);
-              }
+            if (!p.pierceAll) {
+              consumed = true;
+              break;
             }
+          }
+        }
+        if (consumed) {
+          g.projectiles.splice(i, 1);
+          continue;
+        }
+
+        // === PROTECCIÓN CON EL CUERPO DEL LEGENDARIO ===
+        // Frena DISPAROS FUGACES (!p.special); la HABILIDAD FUERTE (p.special) ATRAVIESA el cuerpo
+        if (!p.special) {
+          if (p.owner === 0) {
+            const dx = p.x - g.rivalX;
+            const dy = p.y - g.rivalY;
+            if (dx * dx + dy * dy <= (p.r + RIVAL_BLOCK_R) * (p.r + RIVAL_BLOCK_R)) {
+              g.rivalBlockFlash = 1;
+              g.rivalRecoil = 0.65;
+              spawnBurst(p.x, p.y, colorRSoft, 10, 40, 150);
+              spawnText(g.rivalX, g.rivalY + 42, '¡Frenado!', colorRSoft);
+              g.projectiles.splice(i, 1);
+              continue;
+            }
+          } else {
+            const dx = p.x - g.playerX;
+            const dy = p.y - (g.playerY - 12);
+            if (dx * dx + dy * dy <= (p.r + PLAYER_BLOCK_R) * (p.r + PLAYER_BLOCK_R)) {
+              g.playerBlockFlash = 1;
+              g.playerRecoil = 0.65;
+              spawnBurst(p.x, p.y, colorHSoft, 10, 40, 150);
+              spawnText(g.playerX, g.playerY - 58, '¡Frenado!', colorHSoft);
+              reproducirSonido('escudo', sonidoRef.current);
+              g.projectiles.splice(i, 1);
+              continue;
+            }
+          }
+        }
+
+        // === COLISIÓN CON LOS 3 NÓDULOS DEL ORBE DE LA VIDA (SOL/LUNA DETRÁS) ===
+        const victim: 0 | 1 = p.owner === 0 ? 1 : 0;
+        const nodes = g.lifeNodes[victim];
+        let orbHit = false;
+        for (const node of nodes) {
+          const dx = p.x - node.x;
+          const dy = p.y - node.y;
+          if (dx * dx + dy * dy <= (p.r + node.r) * (p.r + node.r)) {
+            node.hitFlash = 1;
+            g.projectiles.splice(i, 1);
+            applyDamageToLifeOrb(victim, p.dmg, node.x, node.y, p.special, p.giant, node.isCenter);
+            if (etapaRef.current !== 'JUGANDO') return;
+            orbHit = true;
             break;
           }
         }
+        if (orbHit) continue;
 
-        // Colisión con el Sol / Luna central
-        if (s.hitCooldownAstro <= 0) {
-          const dx = s.x - ASTRO_X;
-          const dy = s.y - ASTRO_Y;
-          const minDist = ASTRO_RADIUS + STAR_RADIUS;
-          const distSq = dx * dx + dy * dy;
-          if (distSq <= minDist * minDist) {
-            const dist = Math.max(1, Math.sqrt(distSq));
-            const nx = dx / dist;
-            const ny = dy / dist;
-            const dot = s.vx * nx + s.vy * ny;
-            s.vx = (s.vx - 2 * dot * nx) * 1.03;
-            s.vy = (s.vy - 2 * dot * ny) * 1.03;
-            s.x = ASTRO_X + nx * (minDist + 3);
-            s.y = ASTRO_Y + ny * (minDist + 3);
-            s.hitCooldownAstro = 0.22;
-            hitAstro(s);
-            if (etapaRef.current !== 'JUGANDO') return;
-          }
+        // Impacto en el cuerpo ancho (70%) del Orbe de la Vida entre los nódulos
+        const inOrbX = p.x >= LIFE_ORB_X_MIN && p.x <= LIFE_ORB_X_MAX;
+        const hitRivalHull = victim === 1 && inOrbX && p.y - p.r <= 34;
+        const hitPlayerHull = victim === 0 && inOrbX && p.y + p.r >= ARENA_H - 34;
+        if (hitRivalHull || hitPlayerHull) {
+          g.projectiles.splice(i, 1);
+          applyDamageToLifeOrb(
+            victim,
+            p.dmg,
+            clamp(p.x, LIFE_ORB_X_MIN + 24, LIFE_ORB_X_MAX - 24),
+            victim === 1 ? 30 : ARENA_H - 30,
+            p.special,
+            p.giant,
+            false
+          );
+          if (etapaRef.current !== 'JUGANDO') return;
         }
+      }
+
+      if (g.obstacles.length > 20) {
+        g.obstacles = g.obstacles.filter((o) => o.hp > 0);
       }
 
       if (g.time - g.lastHudSync > 0.08) {
@@ -1366,11 +1784,11 @@ export const AstralTennisBattle: React.FC<AstralTennisBattleProps> = ({
       }
     };
 
-    const drawStarShape = (
+    const drawFourPointStar = (
       x: number,
       y: number,
-      outerR: number,
-      innerR: number,
+      rOuter: number,
+      rInner: number,
       rot: number,
       fill: string,
       glow: string
@@ -1379,12 +1797,12 @@ export const AstralTennisBattle: React.FC<AstralTennisBattleProps> = ({
       ctx.translate(x, y);
       ctx.rotate(rot);
       ctx.shadowColor = glow;
-      ctx.shadowBlur = 18;
+      ctx.shadowBlur = 22;
       ctx.fillStyle = fill;
       ctx.beginPath();
-      for (let i = 0; i < 10; i++) {
-        const a = (i * Math.PI) / 5;
-        const r = i % 2 === 0 ? outerR : innerR;
+      for (let i = 0; i < 8; i++) {
+        const a = (i * Math.PI) / 4;
+        const r = i % 2 === 0 ? rOuter : rInner;
         if (i === 0) ctx.moveTo(Math.cos(a) * r, Math.sin(a) * r);
         else ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r);
       }
@@ -1393,512 +1811,1066 @@ export const AstralTennisBattle: React.FC<AstralTennisBattleProps> = ({
       ctx.restore();
     };
 
-    const drawPaddle = (pIdx: 0 | 1) => {
-      const g = gameRef.current;
-      const x = g.paddleX[pIdx];
-      const y = pIdx === 0 ? PADDLE_Y_BOTTOM : PADDLE_Y_TOP;
-      const shield = g.paddleShield[pIdx] > 0;
-      const pw = shield ? PADDLE_BOOST_W : PADDLE_BASE_W;
-      const dirY = pIdx === 0 ? -1 : 1;
-      const recoil = g.paddleRecoil[pIdx] * -dirY * 8;
-      const col = pIdx === 0 ? colorHumano : colorRival;
-      const colSoft = pIdx === 0 ? colorHumanoSoft : colorRivalSoft;
-      const img = pIdx === 0 ? portraitBottomRef.current : portraitTopRef.current;
+    const drawLifeOrb = (owner: 0 | 1) => {
+      const g = gRef.current;
+      const isPlayer = owner === 0;
+      const esSolar = isPlayer ? esHumanoSolar : esRivalSolar;
+      const flash = g.lifeOrbFlash[owner];
+      const baseColor = esSolar ? '#f59e0b' : '#38bdf8';
+      const softColor = esSolar ? '#fef08a' : '#bae6fd';
+      const edgeY = isPlayer ? ARENA_H : 0;
+      const nodes = g.lifeNodes[owner];
 
       ctx.save();
-      ctx.translate(x, y + recoil);
-
-      // Medallón del líder detrás del trampolín
-      const portY = -dirY * 32;
-      ctx.save();
+      // Gran cúpula astral ocupando el 70% del ancho en el borde superior/inferior
+      const hullGrad = ctx.createRadialGradient(
+        ARENA_W / 2,
+        edgeY + (isPlayer ? 8 : -8),
+        20,
+        ARENA_W / 2,
+        edgeY,
+        LIFE_ORB_HALF_W + 18
+      );
+      if (flash > 0.25) {
+        hullGrad.addColorStop(0, 'rgba(255,255,255,0.92)');
+        hullGrad.addColorStop(0.55, esSolar ? 'rgba(251,191,36,0.72)' : 'rgba(56,189,248,0.72)');
+        hullGrad.addColorStop(1, 'rgba(0,0,0,0)');
+      } else if (esSolar) {
+        hullGrad.addColorStop(0, 'rgba(254, 240, 138, 0.85)');
+        hullGrad.addColorStop(0.45, 'rgba(245, 158, 11, 0.56)');
+        hullGrad.addColorStop(0.85, 'rgba(180, 83, 9, 0.22)');
+        hullGrad.addColorStop(1, 'rgba(0,0,0,0)');
+      } else {
+        hullGrad.addColorStop(0, 'rgba(224, 242, 254, 0.85)');
+        hullGrad.addColorStop(0.45, 'rgba(56, 189, 248, 0.56)');
+        hullGrad.addColorStop(0.85, 'rgba(30, 58, 138, 0.28)');
+        hullGrad.addColorStop(1, 'rgba(0,0,0,0)');
+      }
+      ctx.fillStyle = hullGrad;
       ctx.beginPath();
-      ctx.arc(0, portY, 21, 0, Math.PI * 2);
-      ctx.fillStyle = '#070b18';
+      ctx.ellipse(
+        ARENA_W / 2,
+        edgeY,
+        LIFE_ORB_HALF_W,
+        LIFE_ORB_DEPTH + 10,
+        0,
+        isPlayer ? Math.PI : 0,
+        isPlayer ? Math.PI * 2 : Math.PI
+      );
       ctx.fill();
-      ctx.clip();
-      if (img) {
-        ctx.drawImage(img, -21, portY - 21, 42, 42);
-      }
-      ctx.restore();
-      ctx.strokeStyle = col;
-      ctx.lineWidth = 2.5;
+
+      // Borde luminoso limpio del astro de vida
+      ctx.strokeStyle = flash > 0.25 ? '#ffffff' : softColor;
+      ctx.lineWidth = flash > 0.25 ? 4 : 2.6;
+      ctx.shadowColor = baseColor;
+      ctx.shadowBlur = 16;
       ctx.beginPath();
-      ctx.arc(0, portY, 21, 0, Math.PI * 2);
+      ctx.ellipse(
+        ARENA_W / 2,
+        edgeY,
+        LIFE_ORB_HALF_W,
+        LIFE_ORB_DEPTH - 2,
+        0,
+        isPlayer ? Math.PI : 0,
+        isPlayer ? Math.PI * 2 : Math.PI
+      );
       ctx.stroke();
+      ctx.shadowBlur = 0;
 
-      // Arco elástico horizontal de trampolín astral
-      ctx.shadowColor = col;
-      ctx.shadowBlur = shield ? 28 : g.cometaArmado[pIdx] ? 24 : 16;
-      const curve = dirY * (16 + g.paddleRecoil[pIdx] * 10);
-
-      ctx.strokeStyle = `${col}88`;
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.moveTo(-pw / 2, -dirY * 4);
-      ctx.lineTo(pw / 2, -dirY * 4);
-      ctx.stroke();
-
-      const grad = ctx.createLinearGradient(-pw / 2, 0, pw / 2, 0);
-      grad.addColorStop(0, col);
-      grad.addColorStop(0.5, g.cometaArmado[pIdx] ? '#ffffff' : colSoft);
-      grad.addColorStop(1, col);
-      ctx.strokeStyle = grad;
-      ctx.lineWidth = shield ? 10 : 8;
-      ctx.lineCap = 'round';
-      ctx.beginPath();
-      ctx.moveTo(-pw / 2, -dirY * 2);
-      ctx.quadraticCurveTo(0, curve, pw / 2, -dirY * 2);
-      ctx.stroke();
-
-      if (shield) {
-        ctx.strokeStyle = `${colSoft}bb`;
-        ctx.lineWidth = 2.5;
+      // Escudo activo sobre el orbe de la vida
+      if (g.escudo[owner] > 0) {
+        ctx.strokeStyle = '#6ee7b7';
+        ctx.lineWidth = 3.2;
+        ctx.shadowColor = '#10b981';
+        ctx.shadowBlur = 14;
         ctx.beginPath();
-        ctx.moveTo(-pw / 2 - 4, dirY * 8);
-        ctx.quadraticCurveTo(0, curve + dirY * 12, pw / 2 + 4, dirY * 8);
+        ctx.ellipse(
+          ARENA_W / 2,
+          edgeY,
+          LIFE_ORB_HALF_W + 10,
+          LIFE_ORB_DEPTH + 10,
+          0,
+          isPlayer ? Math.PI : 0,
+          isPlayer ? Math.PI * 2 : Math.PI
+        );
         ctx.stroke();
+        ctx.shadowBlur = 0;
       }
-      ctx.restore();
-    };
 
-    const drawCelestialBackdrop = () => {
-      const g = gameRef.current;
-
-      // Fondo base espacial profundo
-      ctx.fillStyle = '#040611';
-      ctx.fillRect(0, 0, ARENA_W, ARENA_H);
-
-      // Arte 9:16 cósmico generado
-      if (bgImgRef.current) {
+      // Los 3 nódulos: 2 normales a los extremos y 1 núcleo central (+3 de daño solo de habilidad fuerte)
+      for (const n of nodes) {
+        const pulse = n.isCenter ? 1 + Math.sin(g.time * 4.5) * 0.08 : 1;
         ctx.save();
-        ctx.globalAlpha = 0.62;
-        ctx.drawImage(bgImgRef.current, 0, 0, ARENA_W, ARENA_H);
-        ctx.restore();
-      }
+        ctx.translate(n.x, n.y);
+        ctx.scale(pulse, pulse);
 
-      // Respiración cromática lunar (arriba) vs solar (abajo)
-      const topGlow = ctx.createRadialGradient(ASTRO_X, 90, 20, ASTRO_X, 110, 320);
-      topGlow.addColorStop(0, 'rgba(56, 189, 248, 0.20)');
-      topGlow.addColorStop(1, 'rgba(0,0,0,0)');
-      ctx.fillStyle = topGlow;
-      ctx.fillRect(0, 0, ARENA_W, ARENA_H * 0.55);
+        const ng = ctx.createRadialGradient(-3, -3, 2, 0, 0, n.r);
+        if (n.hitFlash > 0.2) {
+          ng.addColorStop(0, '#ffffff');
+          ng.addColorStop(1, n.isCenter ? '#fde047' : softColor);
+        } else if (n.isCenter) {
+          ng.addColorStop(0, '#fffbeb');
+          ng.addColorStop(0.45, esSolar ? '#fb923c' : '#38bdf8');
+          ng.addColorStop(1, esSolar ? '#9a3412' : '#1e3a8a');
+        } else {
+          ng.addColorStop(0, softColor);
+          ng.addColorStop(0.65, baseColor);
+          ng.addColorStop(1, esSolar ? '#78350f' : '#1e293b');
+        }
 
-      const botGlow = ctx.createRadialGradient(ASTRO_X, ARENA_H - 90, 20, ASTRO_X, ARENA_H - 110, 320);
-      botGlow.addColorStop(0, 'rgba(245, 158, 11, 0.22)');
-      botGlow.addColorStop(1, 'rgba(0,0,0,0)');
-      ctx.fillStyle = botGlow;
-      ctx.fillRect(0, ARENA_H * 0.45, ARENA_W, ARENA_H * 0.55);
-
-      // Líneas sutiles de constelación geométrica
-      ctx.save();
-      ctx.strokeStyle = 'rgba(253, 230, 138, 0.11)';
-      ctx.lineWidth = 1;
-      const hexR = 212;
-      ctx.beginPath();
-      for (let i = 0; i < 6; i++) {
-        const a = g.time * 0.04 + (i * Math.PI) / 3;
-        const hx = ASTRO_X + Math.cos(a) * hexR;
-        const hy = ASTRO_Y + Math.sin(a) * hexR;
-        if (i === 0) ctx.moveTo(hx, hy);
-        else ctx.lineTo(hx, hy);
-      }
-      ctx.closePath();
-      ctx.stroke();
-
-      // Anillos astrolábicos monumentales detrás del centro
-      ctx.translate(ASTRO_X, ASTRO_Y);
-      ctx.rotate(-g.time * 0.08);
-      ctx.strokeStyle = esSolarAstro ? 'rgba(251, 191, 36, 0.14)' : 'rgba(125, 211, 252, 0.14)';
-      ctx.lineWidth = 1.5;
-      ctx.beginPath();
-      ctx.arc(0, 0, 196, 0, Math.PI * 2);
-      ctx.stroke();
-      for (let t = 0; t < 24; t++) {
-        const ang = (t / 24) * Math.PI * 2;
-        const r0 = t % 3 === 0 ? 186 : 191;
+        ctx.shadowColor = n.isCenter ? '#fef08a' : baseColor;
+        ctx.shadowBlur = n.isCenter ? 20 : 12;
+        ctx.fillStyle = ng;
         ctx.beginPath();
-        ctx.moveTo(Math.cos(ang) * r0, Math.sin(ang) * r0);
-        ctx.lineTo(Math.cos(ang) * 202, Math.sin(ang) * 202);
-        ctx.stroke();
-      }
-      ctx.restore();
-
-      // Estrellas titilantes en 3 capas de paralaje
-      for (const st of g.bgStars) {
-        const a = 0.22 + 0.58 * (0.5 + 0.5 * Math.sin(g.time * (1.2 + st.layer * 0.6) + st.tw));
-        const shiftX = Math.sin(g.time * 0.12 + st.tw) * st.layer * 2.2;
-        ctx.fillStyle = st.layer === 3 ? `rgba(254,240,138,${a.toFixed(2)})` : `rgba(226,232,240,${a.toFixed(2)})`;
-        ctx.beginPath();
-        ctx.arc(st.x + shiftX, st.y, st.r, 0, Math.PI * 2);
+        ctx.arc(0, 0, n.r, 0, Math.PI * 2);
         ctx.fill();
-      }
 
-      // Polvo cósmico orbitando
-      for (const d of g.dust) {
-        const ang = d.ang + g.time * d.spd;
-        const dx = ASTRO_X + Math.cos(ang) * d.rad;
-        const dy = ASTRO_Y + Math.sin(ang) * (d.rad * 1.15);
-        ctx.fillStyle = esSolarAstro
-          ? `rgba(254,215,170,${d.alpha})`
-          : `rgba(186,230,253,${d.alpha})`;
-        ctx.beginPath();
-        ctx.arc(dx, dy, d.size, 0, Math.PI * 2);
-        ctx.fill();
-      }
-
-      // Estrellas fugaces
-      for (const ms of g.shootingStars) {
-        const frac = clamp(ms.life / ms.maxLife, 0, 1);
-        const mag = Math.hypot(ms.vx, ms.vy);
-        const tx = ms.x - (ms.vx / mag) * ms.len;
-        const ty = ms.y - (ms.vy / mag) * ms.len;
-        const grad = ctx.createLinearGradient(ms.x, ms.y, tx, ty);
-        grad.addColorStop(0, ms.color);
-        grad.addColorStop(1, 'rgba(255,255,255,0)');
-        ctx.save();
-        ctx.globalAlpha = frac * 0.85;
-        ctx.strokeStyle = grad;
-        ctx.lineWidth = 2.2;
-        ctx.beginPath();
-        ctx.moveTo(ms.x, ms.y);
-        ctx.lineTo(tx, ty);
+        ctx.strokeStyle = n.isCenter ? '#fef08a' : '#ffffff';
+        ctx.lineWidth = n.isCenter ? 3 : 2;
         ctx.stroke();
-        ctx.restore();
-      }
+        ctx.shadowBlur = 0;
 
-      // Viñeta legible para el corredor de juego
-      const vig = ctx.createRadialGradient(ASTRO_X, ASTRO_Y, 80, ASTRO_X, ASTRO_Y, ARENA_H * 0.54);
-      vig.addColorStop(0, esSolarAstro ? 'rgba(245,158,11,0.09)' : 'rgba(56,189,248,0.10)');
-      vig.addColorStop(1, 'rgba(3,5,14,0.56)');
-      ctx.fillStyle = vig;
-      ctx.fillRect(0, 0, ARENA_W, ARENA_H);
-    };
-
-    const drawAstroCore = () => {
-      const g = gameRef.current;
-      if (etapaRef.current === 'EXPLOSION' || etapaRef.current === 'RESULTADO_ASALTO' || etapaRef.current === 'RESULTADO_FINAL') {
-        if (etapaRef.current === 'EXPLOSION') {
-          const glowR = 80 + (1 - clamp(g.explosionTimer / 2.0, 0, 1)) * 180;
-          const rg = ctx.createRadialGradient(ASTRO_X, ASTRO_Y, 6, ASTRO_X, ASTRO_Y, glowR);
-          rg.addColorStop(0, 'rgba(255,255,255,0.75)');
-          rg.addColorStop(0.38, esSolarAstro ? 'rgba(251,191,36,0.45)' : 'rgba(56,189,248,0.45)');
-          rg.addColorStop(1, 'rgba(0,0,0,0)');
-          ctx.fillStyle = rg;
+        if (n.isCenter) {
+          ctx.strokeStyle = 'rgba(255,255,255,0.65)';
+          ctx.lineWidth = 1.4;
+          ctx.setLineDash([4, 4]);
           ctx.beginPath();
-          ctx.arc(ASTRO_X, ASTRO_Y, glowR, 0, Math.PI * 2);
+          ctx.arc(0, 0, n.r + 6, g.time * 1.1, g.time * 1.1 + Math.PI * 2);
+          ctx.stroke();
+          ctx.setLineDash([]);
+
+          ctx.fillStyle = '#090d1e';
+          ctx.font = '900 12px Plus Jakarta Sans, sans-serif';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText('+3', 0, 1);
+        } else {
+          ctx.fillStyle = 'rgba(255,255,255,0.85)';
+          ctx.beginPath();
+          ctx.arc(0, 0, 5, 0, Math.PI * 2);
           ctx.fill();
         }
+        ctx.restore();
+      }
+      ctx.restore();
+    };
+
+    const drawVectorPowerGlyph = (kind: PowerOrbKind, color: string) => {
+      ctx.save();
+      ctx.strokeStyle = color;
+      ctx.fillStyle = color;
+      ctx.lineWidth = 2.2;
+      ctx.lineJoin = 'round';
+      ctx.lineCap = 'round';
+
+      if (kind === 'cometa') {
+        ctx.beginPath();
+        ctx.moveTo(3, -10);
+        ctx.lineTo(-6, 1);
+        ctx.lineTo(0, 1);
+        ctx.lineTo(-3, 10);
+        ctx.lineTo(6, -1);
+        ctx.lineTo(0, -1);
+        ctx.closePath();
+        ctx.fill();
+      } else if (kind === 'gemelas') {
+        drawFourPointStar(-6, -2, 7.5, 2.3, 0, color, color);
+        drawFourPointStar(6, 3, 6.8, 2.1, 0.35, color, color);
+      } else if (kind === 'escudo') {
+        ctx.beginPath();
+        ctx.moveTo(0, -10);
+        ctx.lineTo(9, -6);
+        ctx.lineTo(7.5, 3.5);
+        ctx.lineTo(0, 10.5);
+        ctx.lineTo(-7.5, 3.5);
+        ctx.lineTo(-9, -6);
+        ctx.closePath();
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(0, -6.5);
+        ctx.lineTo(0, 6.5);
+        ctx.stroke();
+      } else if (kind === 'muralla') {
+        ctx.strokeRect(-10, -7, 20, 14);
+        ctx.beginPath();
+        ctx.moveTo(-10, 0);
+        ctx.lineTo(10, 0);
+        ctx.moveTo(-3, -7);
+        ctx.lineTo(-3, 0);
+        ctx.moveTo(4, 0);
+        ctx.lineTo(4, 7);
+        ctx.stroke();
+      } else {
+        ctx.beginPath();
+        ctx.arc(0, 0, 8.5, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(-6, -6);
+        ctx.lineTo(6, 6);
+        ctx.moveTo(6, -6);
+        ctx.lineTo(-6, 6);
+        ctx.stroke();
+      }
+      ctx.restore();
+    };
+
+    const drawSpecialOrb = (
+      x: number,
+      y: number,
+      r: number,
+      esSolar: boolean,
+      giant: boolean,
+      rot: number
+    ) => {
+      ctx.save();
+      ctx.translate(x, y);
+
+      const haloR = r * (giant ? 2.45 : 2.2);
+      const halo = ctx.createRadialGradient(0, 0, r * 0.2, 0, 0, haloR);
+      if (esSolar) {
+        halo.addColorStop(0, 'rgba(254, 249, 195, 0.98)');
+        halo.addColorStop(0.35, giant ? 'rgba(192, 132, 252, 0.72)' : 'rgba(245, 158, 11, 0.78)');
+        halo.addColorStop(0.7, giant ? 'rgba(126, 34, 206, 0.28)' : 'rgba(234, 88, 12, 0.25)');
+        halo.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      } else {
+        halo.addColorStop(0, 'rgba(240, 249, 255, 0.98)');
+        halo.addColorStop(0.38, giant ? 'rgba(192, 132, 252, 0.78)' : 'rgba(56, 189, 248, 0.78)');
+        halo.addColorStop(0.72, giant ? 'rgba(107, 33, 168, 0.3)' : 'rgba(99, 102, 241, 0.26)');
+        halo.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      }
+      ctx.fillStyle = halo;
+      ctx.beginPath();
+      ctx.arc(0, 0, haloR, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.save();
+      ctx.rotate(rot);
+      if (esSolar) {
+        ctx.fillStyle = giant ? '#f3e8ff' : '#fde047';
+        for (let i = 0; i < 12; i++) {
+          ctx.save();
+          ctx.rotate((i * Math.PI) / 6);
+          ctx.beginPath();
+          ctx.moveTo(r * 0.78, -r * 0.16);
+          ctx.lineTo(r * 1.56, 0);
+          ctx.lineTo(r * 0.78, r * 0.16);
+          ctx.closePath();
+          ctx.fill();
+          ctx.restore();
+        }
+      } else {
+        ctx.strokeStyle = giant ? 'rgba(233, 213, 255, 0.95)' : 'rgba(186, 230, 253, 0.92)';
+        ctx.lineWidth = giant ? 3.5 : 2.6;
+        ctx.beginPath();
+        ctx.ellipse(0, 0, r * 1.44, r * 0.5, 0.35, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      ctx.restore();
+
+      const core = ctx.createRadialGradient(-r * 0.25, -r * 0.25, r * 0.1, 0, 0, r);
+      if (esSolar) {
+        core.addColorStop(0, '#fffbeb');
+        core.addColorStop(0.55, '#fbbf24');
+        core.addColorStop(1, giant ? '#7e22ce' : '#c2410c');
+      } else {
+        core.addColorStop(0, '#f8fafc');
+        core.addColorStop(0.6, '#bae6fd');
+        core.addColorStop(1, giant ? '#6b21a8' : '#1d4ed8');
+      }
+      ctx.fillStyle = core;
+      ctx.beginPath();
+      ctx.arc(0, 0, r, 0, Math.PI * 2);
+      ctx.fill();
+
+      if (!esSolar) {
+        ctx.fillStyle = 'rgba(30, 58, 138, 0.26)';
+        ctx.beginPath();
+        ctx.arc(-r * 0.28, -r * 0.16, r * 0.2, 0, Math.PI * 2);
+        ctx.arc(r * 0.25, r * 0.22, r * 0.26, 0, Math.PI * 2);
+        ctx.arc(r * 0.18, -r * 0.32, r * 0.12, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    };
+
+    const drawSideOrb = (orb: SideOrbState, timerLeft: number) => {
+      const esVerde = orb.side === 0;
+      const baseCol = esVerde ? '#10b981' : '#a855f7';
+      const softCol = esVerde ? '#6ee7b7' : '#d8b4fe';
+      const coreTop = esVerde ? '#ecfdf5' : '#faf5ff';
+      const coreBot = esVerde ? '#065f46' : '#581c87';
+      const tag = esVerde ? 'DOBLE' : 'GIGANTE';
+
+      ctx.save();
+      ctx.translate(orb.x, orb.y);
+      const frac = clamp(timerLeft / ORB_TOGGLE_INTERVAL, 0, 1);
+      const recoilScale = 1 + orb.recoil * 0.16;
+      const pulse = orb.active ? 1 + Math.sin(orb.pulsePhase) * 0.065 : 1;
+      ctx.scale(pulse * recoilScale, pulse * recoilScale);
+
+      if (orb.active) {
+        const glow = ctx.createRadialGradient(0, 0, 4, 0, 0, orb.r + 28);
+        glow.addColorStop(0, coreTop);
+        glow.addColorStop(0.42, `${baseCol}99`);
+        glow.addColorStop(1, 'rgba(0, 0, 0, 0)');
+        ctx.fillStyle = glow;
+        ctx.beginPath();
+        ctx.arc(0, 0, orb.r + 28, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.14)';
+      ctx.lineWidth = 4.4;
+      ctx.beginPath();
+      ctx.arc(0, 0, orb.r + 9, 0, Math.PI * 2);
+      ctx.stroke();
+
+      ctx.strokeStyle = orb.active ? softCol : `${baseCol}55`;
+      ctx.lineWidth = orb.active ? 4.4 : 2.8;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.arc(0, 0, orb.r + 9, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * frac);
+      ctx.stroke();
+
+      const grad = ctx.createRadialGradient(-7, -8, 2, 0, 0, orb.r);
+      if (orb.active) {
+        if (orb.hitFlash > 0.2) {
+          grad.addColorStop(0, '#ffffff');
+          grad.addColorStop(1, softCol);
+        } else {
+          grad.addColorStop(0, coreTop);
+          grad.addColorStop(0.55, baseCol);
+          grad.addColorStop(1, coreBot);
+        }
+      } else {
+        grad.addColorStop(0, orb.hitFlash > 0.15 ? '#cbd5e1' : '#334155');
+        grad.addColorStop(1, '#0f172a');
+      }
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.arc(0, 0, orb.r, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.strokeStyle = orb.active ? '#ffffff' : `${baseCol}66`;
+      ctx.lineWidth = orb.active ? 2.4 : 1.6;
+      ctx.stroke();
+
+      if (orb.active) {
+        ctx.save();
+        ctx.rotate(orb.pulsePhase * 0.55);
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.58)';
+        ctx.lineWidth = 1.6;
+        ctx.setLineDash([7, 7]);
+        ctx.beginPath();
+        ctx.arc(0, 0, orb.r - 7, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.restore();
+      }
+
+      ctx.fillStyle = orb.active ? '#051018' : softCol;
+      ctx.font = '800 9.5px Plus Jakarta Sans, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(orb.active ? tag : 'OFF', 0, -4);
+      ctx.font = '700 10px Plus Jakarta Sans, sans-serif';
+      ctx.fillText(`${Math.ceil(timerLeft)}s`, 0, 9);
+      ctx.restore();
+    };
+
+    const drawObstacle = (o: Obstacle) => {
+      if (o.hp <= 0) return;
+      ctx.save();
+      ctx.translate(o.x, o.y);
+
+      const dmgPulse = o.hitFlash > 0 ? 1 + o.hitFlash * 0.18 : 1;
+      ctx.scale(dmgPulse, dmgPulse);
+
+      if (o.category === 'muralla') {
+        ctx.rotate(o.angle ?? 0);
+        const col = o.duenoMuralla === 0 ? colorH : colorR;
+        const soft = o.duenoMuralla === 0 ? colorHSoft : colorRSoft;
+        const hpRatio = o.hp / o.maxHp;
+
+        ctx.shadowColor = col;
+        ctx.shadowBlur = 16;
+        const mg = ctx.createLinearGradient(-29, -12, 29, 12);
+        mg.addColorStop(0, o.hitFlash > 0.2 ? '#ffffff' : col);
+        mg.addColorStop(0.5, soft);
+        mg.addColorStop(1, o.hitFlash > 0.2 ? '#ffffff' : col);
+        ctx.fillStyle = mg;
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 1.8;
+        ctx.beginPath();
+        ctx.moveTo(-24, -12);
+        ctx.lineTo(24, -12);
+        ctx.lineTo(31, 0);
+        ctx.lineTo(24, 12);
+        ctx.lineTo(-24, 12);
+        ctx.lineTo(-31, 0);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.shadowBlur = 0;
+        ctx.fillStyle = 'rgba(10, 14, 30, 0.42)';
+        ctx.fillRect(-17, -5, 34, 10);
+        ctx.fillStyle = soft;
+        ctx.fillRect(-16, -3.5, 32 * hpRatio, 7);
+        [-22, 22].forEach((dx) => {
+          ctx.fillStyle = '#ffffff';
+          ctx.beginPath();
+          ctx.moveTo(dx, -4);
+          ctx.lineTo(dx + 4, 0);
+          ctx.lineTo(dx, 4);
+          ctx.lineTo(dx - 4, 0);
+          ctx.closePath();
+          ctx.fill();
+        });
+        ctx.restore();
         return;
       }
 
-      const pct = clamp(g.vidaAstro / vidaAstroMax, 0, 1);
-      const pulse = 1 + Math.sin(g.time * 4) * 0.032 + g.astroPulse * 0.14;
-      const r = ASTRO_RADIUS * pulse;
+      if (o.category === 'poder' && o.powerKind) {
+        const meta = POWER_META[o.powerKind];
+        const pulse = 1 + Math.sin(o.pulsePhase) * 0.065;
+        ctx.scale(pulse, pulse);
+        const hpRatio = clamp(o.hp / o.maxHp, 0, 1);
 
-      const coronaR = r * (2.25 + (1 - pct) * 0.48);
-      const corona = ctx.createRadialGradient(ASTRO_X, ASTRO_Y, r * 0.35, ASTRO_X, ASTRO_Y, coronaR);
-      if (esSolarAstro) {
-        corona.addColorStop(0, 'rgba(254, 243, 199, 0.94)');
-        corona.addColorStop(0.34, 'rgba(245, 158, 11, 0.46)');
-        corona.addColorStop(0.7, 'rgba(217, 119, 6, 0.12)');
-        corona.addColorStop(1, 'rgba(0,0,0,0)');
-      } else {
-        corona.addColorStop(0, 'rgba(240, 249, 255, 0.94)');
-        corona.addColorStop(0.35, 'rgba(56, 189, 248, 0.46)');
-        corona.addColorStop(0.7, 'rgba(30, 58, 138, 0.16)');
-        corona.addColorStop(1, 'rgba(0,0,0,0)');
+        const aura = ctx.createRadialGradient(0, 0, 6, 0, 0, o.r + 18);
+        aura.addColorStop(0, `${meta.color}44`);
+        aura.addColorStop(0.6, `${meta.glow}22`);
+        aura.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.fillStyle = aura;
+        ctx.beginPath();
+        ctx.arc(0, 0, o.r + 18, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.save();
+        ctx.rotate(o.rot * 0.7);
+        ctx.strokeStyle = `${meta.color}aa`;
+        ctx.lineWidth = 1.6;
+        ctx.setLineDash([8, 6]);
+        ctx.beginPath();
+        ctx.arc(0, 0, o.r + 8, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.restore();
+
+        ctx.save();
+        ctx.shadowColor = meta.glow;
+        ctx.shadowBlur = 18;
+        ctx.beginPath();
+        for (let i = 0; i < 8; i++) {
+          const a = (i * Math.PI) / 4 + Math.PI / 8;
+          const px = Math.cos(a) * o.r;
+          const py = Math.sin(a) * o.r;
+          if (i === 0) ctx.moveTo(px, py);
+          else ctx.lineTo(px, py);
+        }
+        ctx.closePath();
+        const bgGrad = ctx.createLinearGradient(-o.r, -o.r, o.r, o.r);
+        bgGrad.addColorStop(0, o.hitFlash > 0.25 ? '#ffffff' : meta.bg);
+        bgGrad.addColorStop(0.55, '#0b1024');
+        bgGrad.addColorStop(1, meta.bg);
+        ctx.fillStyle = bgGrad;
+        ctx.fill();
+        ctx.strokeStyle = o.hitFlash > 0.25 ? '#ffffff' : meta.color;
+        ctx.lineWidth = 2.6;
+        ctx.stroke();
+        ctx.restore();
+
+        ctx.strokeStyle = `${meta.color}66`;
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        for (let i = 0; i < 8; i++) {
+          const a = (i * Math.PI) / 4 + Math.PI / 8;
+          const px = Math.cos(a) * (o.r - 7);
+          const py = Math.sin(a) * (o.r - 7);
+          if (i === 0) ctx.moveTo(px, py);
+          else ctx.lineTo(px, py);
+        }
+        ctx.closePath();
+        ctx.stroke();
+
+        drawVectorPowerGlyph(o.powerKind, o.hitFlash > 0.25 ? '#ffffff' : meta.color);
+
+        ctx.strokeStyle = 'rgba(15, 23, 42, 0.85)';
+        ctx.lineWidth = 4.2;
+        ctx.beginPath();
+        ctx.arc(0, 0, o.r + 4, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.strokeStyle = meta.color;
+        ctx.lineWidth = 3.2;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.arc(0, 0, o.r + 4, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * hpRatio);
+        ctx.stroke();
+
+        ctx.fillStyle = 'rgba(248, 250, 252, 0.94)';
+        ctx.font = '800 9px Plus Jakarta Sans, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText(meta.label.toUpperCase(), 0, o.r + 17);
+        ctx.restore();
+        return;
       }
-      ctx.fillStyle = corona;
-      ctx.beginPath();
-      ctx.arc(ASTRO_X, ASTRO_Y, coronaR, 0, Math.PI * 2);
-      ctx.fill();
 
-      // Anillo astrolábico interior giratorio
+      const hpRatio = o.hp / o.maxHp;
+      if (o.coverKind === 'estrella') {
+        ctx.rotate(o.rot);
+        const halo = ctx.createRadialGradient(0, 0, 2, 0, 0, o.r + 18);
+        halo.addColorStop(0, '#fffbeb');
+        halo.addColorStop(0.45, 'rgba(253, 224, 71, 0.7)');
+        halo.addColorStop(1, 'rgba(251, 191, 36, 0)');
+        ctx.fillStyle = halo;
+        ctx.beginPath();
+        ctx.arc(0, 0, o.r + 18, 0, Math.PI * 2);
+        ctx.fill();
+
+        drawFourPointStar(0, 0, o.r * 0.86, o.r * 0.34, Math.PI / 4, '#f59e0b', '#f59e0b');
+        drawFourPointStar(
+          0,
+          0,
+          o.r * 1.12,
+          o.r * 0.32,
+          0,
+          o.hitFlash > 0.25 ? '#ffffff' : '#fef08a',
+          '#fbbf24'
+        );
+
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath();
+        ctx.arc(0, 0, o.r * 0.26, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (o.coverKind === 'meteorito') {
+        ctx.rotate(o.rot);
+        ctx.shadowColor = '#f97316';
+        ctx.shadowBlur = 16;
+
+        const bodyPath = new Path2D();
+        bodyPath.moveTo(-o.r * 0.94, -o.r * 0.16);
+        bodyPath.lineTo(-o.r * 0.56, -o.r * 0.78);
+        bodyPath.lineTo(o.r * 0.18, -o.r * 0.96);
+        bodyPath.lineTo(o.r * 0.82, -o.r * 0.54);
+        bodyPath.lineTo(o.r * 0.98, o.r * 0.18);
+        bodyPath.lineTo(o.r * 0.52, o.r * 0.88);
+        bodyPath.lineTo(-o.r * 0.38, o.r * 0.94);
+        bodyPath.lineTo(-o.r * 0.88, o.r * 0.52);
+        bodyPath.closePath();
+
+        const rockGrad = ctx.createLinearGradient(-o.r, -o.r, o.r, o.r);
+        rockGrad.addColorStop(0, o.hitFlash > 0.25 ? '#ffffff' : '#a16207');
+        rockGrad.addColorStop(0.42, o.hitFlash > 0.25 ? '#fef3c7' : '#57534e');
+        rockGrad.addColorStop(1, '#292524');
+        ctx.fillStyle = rockGrad;
+        ctx.fill(bodyPath);
+        ctx.strokeStyle = '#fdba74';
+        ctx.lineWidth = 1.9;
+        ctx.stroke(bodyPath);
+
+        ctx.shadowBlur = 0;
+        ctx.fillStyle = 'rgba(28, 25, 23, 0.72)';
+        ctx.beginPath();
+        ctx.arc(-o.r * 0.28, -o.r * 0.22, o.r * 0.24, 0, Math.PI * 2);
+        ctx.arc(o.r * 0.34, o.r * 0.24, o.r * 0.18, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.strokeStyle = 'rgba(251, 146, 60, 0.82)';
+        ctx.lineWidth = 1.8;
+        ctx.beginPath();
+        ctx.moveTo(-o.r * 0.55, o.r * 0.18);
+        ctx.lineTo(-o.r * 0.1, o.r * 0.08);
+        ctx.lineTo(o.r * 0.22, -o.r * 0.38);
+        ctx.stroke();
+
+        ctx.fillStyle = '#d6d3d1';
+        ctx.beginPath();
+        ctx.arc(o.r * 1.18, -o.r * 0.32, 3.6, 0, Math.PI * 2);
+        ctx.fill();
+      } else {
+        ctx.rotate(-0.28);
+        ctx.strokeStyle = 'rgba(199, 210, 254, 0.55)';
+        ctx.lineWidth = 4.2;
+        ctx.beginPath();
+        ctx.ellipse(0, 0, o.r * 1.56, o.r * 0.42, 0, Math.PI, Math.PI * 2);
+        ctx.stroke();
+
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(0, 0, o.r * 0.88, 0, Math.PI * 2);
+        ctx.clip();
+        const pg = ctx.createRadialGradient(-o.r * 0.35, -o.r * 0.35, 3, 0, 0, o.r * 0.95);
+        pg.addColorStop(0, o.hitFlash > 0.25 ? '#ffffff' : '#c7d2fe');
+        pg.addColorStop(0.5, '#6366f1');
+        pg.addColorStop(1, '#1e1b4b');
+        ctx.fillStyle = pg;
+        ctx.fillRect(-o.r, -o.r, o.r * 2, o.r * 2);
+
+        ctx.fillStyle = 'rgba(224, 231, 255, 0.24)';
+        ctx.fillRect(-o.r, -o.r * 0.32, o.r * 2, o.r * 0.16);
+        ctx.fillStyle = 'rgba(49, 46, 129, 0.42)';
+        ctx.fillRect(-o.r, o.r * 0.08, o.r * 2, o.r * 0.2);
+        ctx.restore();
+
+        ctx.strokeStyle = 'rgba(224, 231, 255, 0.9)';
+        ctx.lineWidth = 3.8;
+        ctx.beginPath();
+        ctx.ellipse(0, 0, o.r * 1.56, o.r * 0.42, 0, 0, Math.PI);
+        ctx.stroke();
+
+        const ma = o.rot * 1.4;
+        ctx.fillStyle = '#e0e7ff';
+        ctx.beginPath();
+        ctx.arc(Math.cos(ma) * o.r * 1.24, Math.sin(ma) * o.r * 0.48, 4.2, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      if (hpRatio < 1) {
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = hpRatio < 0.5 ? 2.1 : 1.4;
+        ctx.beginPath();
+        ctx.moveTo(-7, -8);
+        ctx.lineTo(1, -1);
+        ctx.lineTo(-4, 7);
+        if (hpRatio < 0.5) {
+          ctx.moveTo(1, -1);
+          ctx.lineTo(9, 4);
+        }
+        ctx.stroke();
+      }
+      ctx.restore();
+    };
+
+    const drawImpactEffect = (imp: ImpactEffect) => {
+      const p = clamp(imp.t / imp.dur, 0, 1);
+      const easeOut = 1 - Math.pow(1 - p, 3);
+      const mult = imp.critical ? 1.55 : imp.giant ? 1.38 : 1;
       ctx.save();
-      ctx.translate(ASTRO_X, ASTRO_Y);
-      ctx.rotate(g.time * 0.42);
-      ctx.strokeStyle = esSolarAstro ? 'rgba(253,224,71,0.42)' : 'rgba(186,230,253,0.42)';
-      ctx.lineWidth = 1.6;
-      ctx.setLineDash([7, 9]);
+      ctx.translate(imp.x, imp.y);
+
+      if (imp.isSpecial) {
+        const coreR = (14 + easeOut * 124) * mult;
+        const g = ctx.createRadialGradient(0, 0, 2, 0, 0, coreR);
+        g.addColorStop(0, `rgba(255,255,255,${(1 - p) * 0.96})`);
+        g.addColorStop(0.35, imp.soft);
+        g.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.globalAlpha = 1 - p * 0.88;
+        ctx.fillStyle = g;
+        ctx.beginPath();
+        ctx.arc(0, 0, coreR, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.strokeStyle = imp.soft;
+        ctx.lineWidth = (1 - p) * 11 + 1;
+        ctx.beginPath();
+        ctx.arc(0, 0, (20 + easeOut * 130) * mult, 0, Math.PI * 2);
+        ctx.stroke();
+
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = (1 - p) * 5.5 + 0.8;
+        ctx.beginPath();
+        ctx.arc(0, 0, (10 + easeOut * 92) * mult, 0, Math.PI * 2);
+        ctx.stroke();
+
+        ctx.rotate(p * 0.72);
+        ctx.fillStyle = imp.critical ? '#fef08a' : '#fffbeb';
+        ctx.globalAlpha = (1 - p) * 0.88;
+        for (let i = 0; i < 12; i++) {
+          ctx.save();
+          ctx.rotate((i * Math.PI) / 6);
+          ctx.beginPath();
+          ctx.moveTo(22 + easeOut * 20, -4.5 * (1 - p));
+          ctx.lineTo((58 + easeOut * 98) * mult, 0);
+          ctx.lineTo(22 + easeOut * 20, 4.5 * (1 - p));
+          ctx.closePath();
+          ctx.fill();
+          ctx.restore();
+        }
+      } else {
+        ctx.globalAlpha = 1 - p;
+        ctx.strokeStyle = imp.soft;
+        ctx.lineWidth = 3 * (1 - p);
+        ctx.beginPath();
+        ctx.arc(0, 0, 10 + easeOut * 34, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      ctx.restore();
+    };
+
+    const render = () => {
+      const g = gRef.current;
+      ctx.save();
+      if (g.shake > 0.4) {
+        ctx.translate((Math.random() - 0.5) * g.shake, (Math.random() - 0.5) * g.shake);
+      }
+
+      if (bgImgRef.current) {
+        ctx.drawImage(bgImgRef.current, 0, 0, ARENA_W, ARENA_H);
+        const veil = ctx.createLinearGradient(0, 0, 0, ARENA_H);
+        veil.addColorStop(0, 'rgba(6, 10, 28, 0.38)');
+        veil.addColorStop(0.5, 'rgba(10, 14, 34, 0.2)');
+        veil.addColorStop(1, 'rgba(6, 9, 22, 0.44)');
+        ctx.fillStyle = veil;
+        ctx.fillRect(0, 0, ARENA_W, ARENA_H);
+      } else {
+        const bg = ctx.createLinearGradient(0, 0, 0, ARENA_H);
+        bg.addColorStop(0, '#090e26');
+        bg.addColorStop(0.5, '#13163b');
+        bg.addColorStop(1, '#070a19');
+        ctx.fillStyle = bg;
+        ctx.fillRect(0, 0, ARENA_W, ARENA_H);
+      }
+
+      for (const s of g.bgStars) {
+        const tw = 0.45 + 0.55 * Math.sin(g.time * (1.2 + s.layer * 0.5) + s.tw);
+        ctx.fillStyle = `rgba(226, 232, 240, ${tw * 0.72})`;
+        ctx.beginPath();
+        ctx.arc(s.x, s.y, s.r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      for (const m of g.bgMeteors) {
+        const a = m.life / m.maxLife;
+        ctx.strokeStyle = m.color;
+        ctx.globalAlpha = a * 0.5;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(m.x, m.y);
+        const mag = Math.hypot(m.vx, m.vy) || 1;
+        ctx.lineTo(m.x - (m.vx / mag) * m.len, m.y - (m.vy / mag) * m.len);
+        ctx.stroke();
+      }
+      ctx.globalAlpha = 1;
+
+      // Rieles reflectores + órbita elíptica aplastada de los orbes Verde/Morado + zonas de movimiento
+      ctx.save();
+      ctx.strokeStyle = `${colorH}44`;
+      ctx.lineWidth = 3;
       ctx.beginPath();
-      ctx.arc(0, 0, r + 18, 0, Math.PI * 2);
+      ctx.moveTo(6, 36);
+      ctx.lineTo(6, ARENA_H - 36);
+      ctx.moveTo(ARENA_W - 6, 36);
+      ctx.lineTo(ARENA_W - 6, ARENA_H - 36);
+      ctx.stroke();
+
+      // Óvalo aplastado de órbita
+      ctx.strokeStyle = 'rgba(226, 232, 240, 0.22)';
+      ctx.lineWidth = 1.6;
+      ctx.setLineDash([8, 9]);
+      ctx.beginPath();
+      ctx.ellipse(ARENA_W / 2, MID_Y, ORB_ORBIT_RX, ORB_ORBIT_RY, 0, 0, Math.PI * 2);
+      ctx.stroke();
+
+      ctx.fillStyle = `${colorR}0d`;
+      ctx.fillRect(10, RIVAL_MIN_Y - 26, ARENA_W - 20, RIVAL_MAX_Y - RIVAL_MIN_Y + 42);
+      ctx.fillStyle = `${colorH}0d`;
+      ctx.fillRect(10, PLAYER_MIN_Y - 16, ARENA_W - 20, PLAYER_MAX_Y - PLAYER_MIN_Y + 44);
+
+      ctx.strokeStyle = `${colorRSoft}33`;
+      ctx.lineWidth = 1.25;
+      ctx.beginPath();
+      ctx.moveTo(16, RIVAL_MAX_Y + 14);
+      ctx.lineTo(ARENA_W - 16, RIVAL_MAX_Y + 14);
+      ctx.stroke();
+
+      ctx.strokeStyle = `${colorHSoft}3a`;
+      ctx.beginPath();
+      ctx.moveTo(16, PLAYER_MIN_Y - 14);
+      ctx.lineTo(ARENA_W - 16, PLAYER_MIN_Y - 14);
       ctx.stroke();
       ctx.setLineDash([]);
       ctx.restore();
 
-      // Esfera
-      ctx.save();
-      const sphere = ctx.createRadialGradient(
-        ASTRO_X - r * 0.25,
-        ASTRO_Y - r * 0.28,
-        r * 0.12,
-        ASTRO_X,
-        ASTRO_Y,
-        r
-      );
-      if (g.astroFlash > 0.25) {
-        sphere.addColorStop(0, '#ffffff');
-        sphere.addColorStop(1, colorAstroCore);
-      } else if (esSolarAstro) {
-        sphere.addColorStop(0, '#fffbeb');
-        sphere.addColorStop(0.45, '#fbbf24');
-        sphere.addColorStop(0.85, '#d97706');
-        sphere.addColorStop(1, '#92400e');
-      } else {
-        sphere.addColorStop(0, '#f8fafc');
-        sphere.addColorStop(0.48, '#bae6fd');
-        sphere.addColorStop(0.85, '#3b82f6');
-        sphere.addColorStop(1, '#1e3a8a');
-      }
-      ctx.fillStyle = sphere;
-      ctx.beginPath();
-      ctx.arc(ASTRO_X, ASTRO_Y, r, 0, Math.PI * 2);
-      ctx.fill();
+      // 1. ORBES DE LA VIDA (Sol / Luna gigantes ocupando 70% de los extremos superior/inferior con 3 nódulos)
+      drawLifeOrb(1);
+      drawLifeOrb(0);
 
-      // Anillo de vida
-      ctx.strokeStyle = 'rgba(5,8,20,0.65)';
-      ctx.lineWidth = 6;
-      ctx.beginPath();
-      ctx.arc(ASTRO_X, ASTRO_Y, r + 9, 0, Math.PI * 2);
-      ctx.stroke();
+      // 2. Obstáculos y bloques móviles de poder
+      for (const o of g.obstacles) drawObstacle(o);
 
-      ctx.strokeStyle = pct > 0.45 ? colorAstroCore : pct > 0.2 ? '#fbbf24' : '#fb7185';
-      ctx.lineWidth = 4.5;
-      ctx.lineCap = 'round';
-      ctx.beginPath();
-      ctx.arc(ASTRO_X, ASTRO_Y, r + 9, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * pct);
-      ctx.stroke();
+      // 3. Orbes orbitales Verde (Doble) y Morado (Gigante)
+      for (const orb of g.sideOrbs) drawSideOrb(orb, g.orbToggleTimer);
 
-      // Grietas luminosas al bajar PV
-      if (pct < 0.78) {
-        const crackCount = pct < 0.25 ? 6 : pct < 0.5 ? 4 : 2;
-        ctx.strokeStyle = '#ffffff';
-        ctx.lineWidth = 2.1;
-        for (let c = 0; c < crackCount; c++) {
-          const ang = (c / 6) * Math.PI * 2 + 0.4;
+      // 4. Línea de puntería amplia con vista previa de rebote lateral
+      if (etapaRef.current === 'JUGANDO') {
+        const aimAng = computeAimAngle(0);
+        const sx = g.playerX;
+        const sy = g.playerY - 44;
+        const dx = Math.sin(aimAng);
+        const dy = -Math.cos(aimAng);
+        const segLen = 360;
+        let hitX = sx + dx * segLen;
+        let hitY = sy + dy * segLen;
+        let bounced = false;
+        let remLen = 0;
+
+        if (dx < -0.001) {
+          const tWall = (14 - sx) / dx;
+          if (tWall > 0 && tWall < segLen) {
+            hitX = 14;
+            hitY = sy + dy * tWall;
+            remLen = segLen - tWall;
+            bounced = true;
+          }
+        } else if (dx > 0.001) {
+          const tWall = (ARENA_W - 14 - sx) / dx;
+          if (tWall > 0 && tWall < segLen) {
+            hitX = ARENA_W - 14;
+            hitY = sy + dy * tWall;
+            remLen = segLen - tWall;
+            bounced = true;
+          }
+        }
+
+        ctx.save();
+        const lg = ctx.createLinearGradient(sx, sy, hitX, hitY);
+        lg.addColorStop(0, g.aimLockMode ? '#ffffff' : `${colorHSoft}c8`);
+        lg.addColorStop(1, bounced ? `${colorHSoft}78` : `${colorHSoft}00`);
+        ctx.strokeStyle = lg;
+        ctx.lineWidth = g.aimLockMode || totalCharge(0) >= CARGA_MAX ? 3.2 : 2.0;
+        ctx.setLineDash([7, 8]);
+        ctx.beginPath();
+        ctx.moveTo(sx, sy);
+        ctx.lineTo(hitX, hitY);
+        ctx.stroke();
+
+        if (bounced && remLen > 12) {
+          const ex = hitX - dx * remLen * 0.85;
+          const ey = hitY + dy * remLen * 0.85;
+          const lg2 = ctx.createLinearGradient(hitX, hitY, ex, ey);
+          lg2.addColorStop(0, `${colorHSoft}99`);
+          lg2.addColorStop(1, `${colorHSoft}00`);
+          ctx.strokeStyle = lg2;
+          ctx.lineWidth = 1.8;
           ctx.beginPath();
-          ctx.moveTo(ASTRO_X + Math.cos(ang) * (r * 0.18), ASTRO_Y + Math.sin(ang) * (r * 0.18));
-          ctx.lineTo(
-            ASTRO_X + Math.cos(ang + 0.2) * (r * 0.56),
-            ASTRO_Y + Math.sin(ang + 0.2) * (r * 0.56)
-          );
-          ctx.lineTo(
-            ASTRO_X + Math.cos(ang - 0.12) * (r * 0.94),
-            ASTRO_Y + Math.sin(ang - 0.12) * (r * 0.94)
-          );
+          ctx.moveTo(hitX, hitY);
+          ctx.lineTo(ex, ey);
           ctx.stroke();
+        }
+        ctx.setLineDash([]);
+        ctx.restore();
+      }
+
+      // 5. Proyectiles (fugaces más brillantes, rápidos y grandes + Gran Sol / Gran Luna)
+      for (const p of g.projectiles) {
+        const esSolar = p.owner === 0 ? esHumanoSolar : esRivalSolar;
+        const col = p.bounced ? '#ffffff' : p.owner === 0 ? colorH : colorR;
+        const soft = p.owner === 0 ? colorHSoft : colorRSoft;
+
+        if (p.trail.length > 1) {
+          for (let j = 1; j < p.trail.length; j++) {
+            const frac = j / p.trail.length;
+            ctx.strokeStyle = p.special ? (p.giant ? '#d8b4fe' : esSolar ? '#fde047' : '#bae6fd') : col;
+            ctx.globalAlpha = frac * (p.special ? 0.72 : p.bounced ? 0.92 : 0.82);
+            ctx.lineWidth = p.special ? p.r * 1.15 * frac : (p.bounced ? 6.6 : 5.6) * frac;
+            ctx.lineCap = 'round';
+            ctx.beginPath();
+            ctx.moveTo(p.trail[j - 1].x, p.trail[j - 1].y);
+            ctx.lineTo(p.trail[j].x, p.trail[j].y);
+            ctx.stroke();
+          }
+          ctx.globalAlpha = 1;
+        }
+
+        if (p.special) {
+          drawSpecialOrb(p.x, p.y, p.r, esSolar, p.giant, p.rot);
+        } else {
+          // Halo brillante extra alrededor de la estrella fugaz
+          const glowR = p.bounced ? 22 : 18;
+          const sg = ctx.createRadialGradient(p.x, p.y, 1, p.x, p.y, glowR);
+          sg.addColorStop(0, 'rgba(255,255,255,0.95)');
+          sg.addColorStop(0.45, `${col}bb`);
+          sg.addColorStop(1, 'rgba(0,0,0,0)');
+          ctx.fillStyle = sg;
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, glowR, 0, Math.PI * 2);
+          ctx.fill();
+
+          drawFourPointStar(
+            p.x,
+            p.y,
+            p.bounced ? 15.5 : 13.5,
+            p.bounced ? 5.8 : 5.0,
+            p.rot,
+            '#ffffff',
+            col
+          );
         }
       }
 
-      ctx.fillStyle = '#070b18';
-      ctx.font = '700 28px "Cinzel", Georgia, serif';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(String(Math.ceil(g.vidaAstro)), ASTRO_X, ASTRO_Y + 1);
-      ctx.font = '600 9.5px "Plus Jakarta Sans", sans-serif';
-      ctx.fillStyle = 'rgba(7,11,24,0.82)';
-      ctx.fillText(nombreAstro.toUpperCase(), ASTRO_X, ASTRO_Y + 23);
-      ctx.restore();
-    };
-
-    const draw = () => {
-      const g = gameRef.current;
-      ctx.save();
-
-      if (g.shake > 0.3 && !reducirRef.current) {
-        ctx.translate((Math.random() - 0.5) * g.shake, (Math.random() - 0.5) * g.shake);
+      // 6. Chispas de energía
+      for (const sp of g.sparks) {
+        const t = Math.min(1, sp.t / sp.dur);
+        const ease = 1 - (1 - t) * (1 - t);
+        const tx = sp.target === 0 ? g.playerX : g.rivalX;
+        const ty = sp.target === 0 ? g.playerY - 10 : g.rivalY + 10;
+        const x = sp.x + (tx - sp.x) * ease;
+        const y = sp.y + (ty - sp.y) * ease - Math.sin(t * Math.PI) * 38;
+        ctx.save();
+        ctx.shadowColor = sp.color;
+        ctx.shadowBlur = 16;
+        ctx.fillStyle = sp.color;
+        ctx.beginPath();
+        ctx.arc(x, y, 6.2 * (1 - t * 0.3), 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
       }
 
-      drawCelestialBackdrop();
+      // 7. Rival (mismo arte 2D alado, espejo horizontal y erguido)
+      {
+        const rx = g.rivalX;
+        const bob = Math.sin(g.time * 3.1 + 1.2) * 3.2;
+        const ry = g.rivalY + bob - g.rivalRecoil * 7;
+        const tilt = clamp(g.rivalVx * 0.0005, -0.15, 0.15);
+        const rCharge = totalCharge(1);
+        const rReady = rCharge >= CARGA_MAX;
 
-      // Líneas finas de cancha vertical
-      ctx.strokeStyle = 'rgba(255,255,255,0.16)';
-      ctx.lineWidth = 2;
-      ctx.strokeRect(12, 12, ARENA_W - 24, ARENA_H - 24);
-
-      ctx.save();
-      ctx.setLineDash([7, 9]);
-      ctx.strokeStyle = 'rgba(253,230,138,0.18)';
-      ctx.beginPath();
-      ctx.moveTo(16, ASTRO_Y);
-      ctx.lineTo(ARENA_W - 16, ASTRO_Y);
-      ctx.stroke();
-      ctx.restore();
-
-      // Líneas de zona de trampolines (arriba y abajo)
-      ctx.strokeStyle = `${colorRival}38`;
-      ctx.lineWidth = 1.5;
-      ctx.beginPath();
-      ctx.moveTo(16, PADDLE_Y_TOP + 20);
-      ctx.lineTo(ARENA_W - 16, PADDLE_Y_TOP + 20);
-      ctx.stroke();
-
-      ctx.strokeStyle = `${colorHumano}38`;
-      ctx.beginPath();
-      ctx.moveTo(16, PADDLE_Y_BOTTOM - 20);
-      ctx.lineTo(ARENA_W - 16, PADDLE_Y_BOTTOM - 20);
-      ctx.stroke();
-
-      // Obstáculos
-      for (const o of g.obstacles) {
-        if (o.hp <= 0) continue;
         ctx.save();
-        ctx.translate(o.x, o.y);
-        if (o.angle) ctx.rotate(o.angle);
-        const rx = -o.w / 2;
-        const ry = -o.h / 2;
+        ctx.translate(rx, ry);
+        ctx.rotate(tilt);
 
-        if (o.kind === 'muralla_aliada' && o.duenoMuralla !== undefined) {
-          const mc = o.duenoMuralla === 0 ? colorHumano : colorRival;
-          const ms = o.duenoMuralla === 0 ? colorHumanoSoft : colorRivalSoft;
-          ctx.shadowColor = mc;
-          ctx.shadowBlur = 14;
-          const mg = ctx.createLinearGradient(rx, ry, rx + o.w, ry + o.h);
-          mg.addColorStop(0, o.hitFlash > 0.25 ? '#ffffff' : ms);
-          mg.addColorStop(0.55, mc);
-          mg.addColorStop(1, o.duenoMuralla === 0 ? '#92400e' : '#075985');
-          ctx.fillStyle = mg;
-          ctx.beginPath();
-          ctx.roundRect(rx, ry, o.w, o.h, 5);
-          ctx.fill();
-          ctx.strokeStyle = '#ffffff';
-          ctx.lineWidth = 1.4;
-          ctx.stroke();
-        } else if (o.kind === 'maldicion') {
-          const pulseM = 0.72 + Math.sin(g.time * 5 + o.id) * 0.28;
-          ctx.shadowColor = '#a855f7';
-          ctx.shadowBlur = 14 * pulseM;
-          const cg = ctx.createLinearGradient(rx, ry, rx + o.w, ry + o.h);
-          cg.addColorStop(0, '#f5d0fe');
-          cg.addColorStop(0.45, '#9333ea');
-          cg.addColorStop(1, '#3b0764');
-          ctx.fillStyle = cg;
-          ctx.beginPath();
-          ctx.roundRect(rx, ry, o.w, o.h, 6);
-          ctx.fill();
-          ctx.strokeStyle = '#f43f5e';
-          ctx.lineWidth = 1.8;
-          ctx.stroke();
+        const rAuraR = rReady ? 84 + Math.sin(g.time * 9) * 8 : 54 + rCharge * 2.8;
+        const rAura = ctx.createRadialGradient(0, 0, 10, 0, 0, rAuraR);
+        rAura.addColorStop(
+          0,
+          g.rivalBlockFlash > 0.2
+            ? 'rgba(255,255,255,0.85)'
+            : rReady
+              ? `${colorRSoft}99`
+              : `${colorR}44`
+        );
+        rAura.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.fillStyle = rAura;
+        ctx.beginPath();
+        ctx.arc(0, 0, rAuraR, 0, Math.PI * 2);
+        ctx.fill();
 
-          // Runa de maldición en el centro
-          ctx.fillStyle = '#fff1f2';
+        if (rCharge > 0) {
+          ctx.strokeStyle = `${colorRSoft}cc`;
+          ctx.lineWidth = 3.2;
           ctx.beginPath();
-          ctx.moveTo(0, -5);
-          ctx.lineTo(5, 0);
-          ctx.lineTo(0, 5);
-          ctx.lineTo(-5, 0);
-          ctx.closePath();
-          ctx.fill();
+          ctx.arc(0, 2, 46, -Math.PI / 2, -Math.PI / 2 + (rCharge / CARGA_MAX) * Math.PI * 2);
+          ctx.stroke();
+        }
+
+        if (rivalImgRef.current) {
+          const drawSize = 132;
+          ctx.save();
+          ctx.scale(-1, 1);
+          ctx.globalCompositeOperation = 'screen';
+          ctx.drawImage(rivalImgRef.current, -drawSize / 2, -drawSize * 0.5, drawSize, drawSize);
+          ctx.restore();
         } else {
-          const isCristal = o.kind === 'cristal';
-          const og = ctx.createLinearGradient(rx, ry, rx + o.w, ry + o.h);
-          if (o.hitFlash > 0.2) {
-            og.addColorStop(0, '#ffffff');
-            og.addColorStop(1, '#fef08a');
-          } else if (isCristal) {
-            og.addColorStop(0, '#e0f2fe');
-            og.addColorStop(0.55, '#38bdf8');
-            og.addColorStop(1, '#1e3a8a');
-          } else {
-            og.addColorStop(0, '#fde68a');
-            og.addColorStop(0.55, '#b45309');
-            og.addColorStop(1, '#451a03');
-          }
-          ctx.shadowColor = isCristal ? '#38bdf8' : '#f59e0b';
-          ctx.shadowBlur = o.hp === o.maxHp ? 10 : 5;
-          ctx.fillStyle = og;
+          ctx.fillStyle = colorR;
           ctx.beginPath();
-          ctx.roundRect(rx, ry, o.w, o.h, 6);
+          ctx.arc(0, 0, 28, 0, Math.PI * 2);
           ctx.fill();
-          ctx.strokeStyle = o.hp < o.maxHp ? '#ffffff' : 'rgba(255,255,255,0.45)';
-          ctx.lineWidth = 1.4;
-          ctx.stroke();
         }
         ctx.restore();
       }
 
-      // Astro central y trampolines
-      drawAstroCore();
-      drawPaddle(0);
-      drawPaddle(1);
+      // 8. Jugador (anillo de bloqueo visible cuando se mantiene presionado sobre él para apuntar)
+      {
+        const px = g.playerX;
+        const bob = Math.sin(g.time * 3.4) * 3;
+        const py = g.playerY + bob + g.playerRecoil * 7;
+        const tilt = clamp(g.playerVx * 0.00055, -0.18, 0.18);
+        const pCharge = totalCharge(0);
+        const readyGlow = pCharge >= CARGA_MAX;
 
-      // Niebla del eclipse si esa maldición está activa
-      if (g.curse?.id === 'niebla_eclipse') {
-        const fog = ctx.createLinearGradient(0, ASTRO_Y - 125, 0, ASTRO_Y + 125);
-        fog.addColorStop(0, 'rgba(24, 10, 44, 0)');
-        fog.addColorStop(0.5, 'rgba(24, 10, 44, 0.78)');
-        fog.addColorStop(1, 'rgba(24, 10, 44, 0)');
-        ctx.fillStyle = fog;
-        ctx.fillRect(14, ASTRO_Y - 125, ARENA_W - 28, 250);
-      }
+        ctx.save();
+        ctx.translate(px, py);
+        ctx.rotate(tilt);
 
-      // Estrellas en vuelo con estela del color de su dueño
-      for (const s of g.stars) {
-        const col = s.owner === 0 ? colorHumano : colorRival;
-        const soft = s.owner === 0 ? colorHumanoSoft : colorRivalSoft;
+        const auraR = readyGlow ? 88 + Math.sin(g.time * 9) * 8 : 56 + pCharge * 3;
+        const aura = ctx.createRadialGradient(0, -14, 12, 0, -14, auraR);
+        aura.addColorStop(
+          0,
+          g.playerBlockFlash > 0.2
+            ? 'rgba(255,255,255,0.85)'
+            : readyGlow
+              ? `${colorHSoft}99`
+              : `${colorH}44`
+        );
+        aura.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.fillStyle = aura;
+        ctx.beginPath();
+        ctx.arc(0, -14, auraR, 0, Math.PI * 2);
+        ctx.fill();
 
-        for (let t = 0; t < s.trail.length; t++) {
-          const pt = s.trail[t];
-          const frac = (t + 1) / s.trail.length;
-          ctx.fillStyle = pt.cometa ? '#fde047' : pt.owner === 0 ? colorHumano : colorRival;
-          ctx.globalAlpha = frac * (pt.cometa ? 0.56 : 0.36);
+        if (g.aimLockMode) {
+          ctx.strokeStyle = '#ffffff';
+          ctx.lineWidth = 2.8;
+          ctx.setLineDash([7, 6]);
           ctx.beginPath();
-          ctx.arc(pt.x, pt.y, STAR_RADIUS * frac * (pt.cometa ? 1.15 : 0.88), 0, Math.PI * 2);
+          ctx.arc(0, -12, 58, g.time * 2, g.time * 2 + Math.PI * 2);
+          ctx.stroke();
+          ctx.setLineDash([]);
+        }
+
+        if (playerImgRef.current) {
+          const drawSize = 142;
+          ctx.globalCompositeOperation = 'screen';
+          ctx.drawImage(playerImgRef.current, -drawSize / 2, -drawSize * 0.62, drawSize, drawSize);
+          ctx.globalCompositeOperation = 'source-over';
+        } else {
+          ctx.fillStyle = colorH;
+          ctx.beginPath();
+          ctx.arc(0, -12, 28, 0, Math.PI * 2);
           ctx.fill();
         }
-        ctx.globalAlpha = 1;
-
-        drawStarShape(
-          s.x,
-          s.y,
-          s.cometa ? STAR_RADIUS + 6 : STAR_RADIUS + 2.5,
-          s.cometa ? STAR_RADIUS * 0.65 : STAR_RADIUS * 0.52,
-          g.time * (s.cometa ? 9 : 4.2),
-          s.cometa ? '#ffffff' : soft,
-          s.cometa ? '#fde047' : col
-        );
+        ctx.restore();
       }
 
-      // Partículas
+      // 9. Impactos cinematográficos
+      for (const imp of g.impacts) drawImpactEffect(imp);
+
+      // 10. Partículas & textos
       for (const p of g.particles) {
-        ctx.save();
-        ctx.globalAlpha = clamp(p.alpha, 0, 1);
+        const a = Math.max(0, p.life / p.maxLife);
+        ctx.globalAlpha = a;
         if (p.ring) {
           ctx.strokeStyle = p.color;
-          ctx.lineWidth = 3.2;
+          ctx.lineWidth = 3 * a;
           ctx.beginPath();
           ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
           ctx.stroke();
         } else {
           ctx.fillStyle = p.color;
           ctx.beginPath();
-          ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
+          ctx.arc(p.x, p.y, p.size * a, 0, Math.PI * 2);
           ctx.fill();
         }
-        ctx.restore();
       }
+      ctx.globalAlpha = 1;
 
-      // Textos flotantes
       for (const t of g.texts) {
-        ctx.save();
-        ctx.globalAlpha = clamp(t.life / t.maxLife, 0, 1);
-        ctx.font = t.big
-          ? '700 20px "Cinzel", Georgia, serif'
-          : '700 13.5px "Plus Jakarta Sans", sans-serif';
+        const a = Math.min(1, (t.life / t.maxLife) * 1.65);
+        ctx.globalAlpha = a;
+        ctx.font = t.huge
+          ? '700 22px Cinzel, serif'
+          : t.big
+            ? '700 16px Cinzel, serif'
+            : '700 11.5px Plus Jakarta Sans, sans-serif';
         ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillStyle = 'rgba(0,0,0,0.82)';
+        ctx.fillStyle = '#050814';
         ctx.fillText(t.text, t.x + 1.5, t.y + 1.5);
         ctx.fillStyle = t.color;
         ctx.fillText(t.text, t.x, t.y);
-        ctx.restore();
+      }
+      ctx.globalAlpha = 1;
+
+      if (g.curse?.id === 'niebla_eclipse') {
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.36)';
+        ctx.fillRect(0, 225, ARENA_W, ARENA_H - 450);
       }
 
       if (g.flashAlpha > 0.01) {
-        ctx.fillStyle = `rgba(255,252,235,${g.flashAlpha.toFixed(3)})`;
+        ctx.fillStyle = g.flashColor;
+        ctx.globalAlpha = g.flashAlpha;
         ctx.fillRect(0, 0, ARENA_W, ARENA_H);
+        ctx.globalAlpha = 1;
       }
-
       ctx.restore();
     };
 
@@ -1906,703 +2878,453 @@ export const AstralTennisBattle: React.FC<AstralTennisBattleProps> = ({
       const dt = (now - lastTime) / 1000;
       lastTime = now;
       update(dt);
-      draw();
+      render();
       rafId = window.requestAnimationFrame(tick);
     };
-
     rafId = window.requestAnimationFrame(tick);
     return () => window.cancelAnimationFrame(rafId);
-  }, [colorAstro, colorAstroCore, colorHumano, colorHumanoSoft, colorRival, colorRivalSoft, esSolarAstro, nombreAstro, vidaAstroMax, ventajaEquinoccio]);
+  }, [colorH, colorHSoft, colorR, colorRSoft, esHumanoSolar, esRivalSolar, hpMax, nombreEspecialH]);
 
-  const moverTrampolinDesdePuntero = (clientX: number) => {
+  const toArenaCoords = (clientX: number, clientY: number) => {
     const canvas = canvasRef.current;
-    if (!canvas) return;
+    if (!canvas) return null;
     const rect = canvas.getBoundingClientRect();
-    if (rect.width <= 0) return;
-    let x = ((clientX - rect.left) / rect.width) * ARENA_W;
-    const g = gameRef.current;
-    if (g.curse?.id === 'controles_invertidos' && g.curse.afectado === 0) {
-      x = ARENA_W - x;
-    }
-    g.paddleTargetX = x;
-    g.pointerActive = true;
+    return {
+      x: ((clientX - rect.left) / rect.width) * ARENA_W,
+      y: ((clientY - rect.top) / rect.height) * ARENA_H,
+    };
   };
 
-  const pctAstro = Math.max(0, Math.min(100, (hud.vidaAstro / vidaAstroMax) * 100));
-  const ganadorSerie: 0 | 1 =
-    victoriasSerie[0] > victoriasSerie[1]
-      ? 0
-      : victoriasSerie[1] > victoriasSerie[0]
-        ? 1
-        : ventajaEquinoccio;
-  const ganoHumanoSerie = ganadorSerie === 0;
-  const danioFinal = danioCastilloPotencial(ganadorSerie);
+  // Pointer: mantener presionado sobre el personaje lo congela para apuntar en cualquier ángulo hasta soltar
+  const updatePointerMove = (clientX: number, clientY: number) => {
+    const pos = toArenaCoords(clientX, clientY);
+    if (!pos) return;
+    const { x, y } = pos;
+    const g = gRef.current;
+    const inv = g.curse?.id === 'controles_invertidos' && g.curse.afectado === 0;
 
-  const disponiblesVoto = TODOS_PODERES.filter((p) => !poderesElegidos.includes(p));
-  const numVoto = poderesElegidos.length + 1;
+    g.aimX = clamp(x, 6, ARENA_W - 6);
+    g.aimY = clamp(y, 14, g.playerY - 6);
 
-  const renderOrbesSerie = (wins: number, color: string) => (
-    <div className="flex items-center gap-1.5" aria-label={`${wins} de 2 asaltos ganados`}>
-      {[0, 1].map((idx) => (
-        <span
-          key={idx}
-          className="w-3 h-3 rounded-full border transition-all"
-          style={{
-            borderColor: idx < wins ? '#fef08a' : 'rgba(255,255,255,0.28)',
-            backgroundColor: idx < wins ? color : 'rgba(255,255,255,0.06)',
-            boxShadow: idx < wins ? `0 0 10px ${color}` : 'none',
-          }}
+    if (g.aimLockMode) {
+      // Bloqueado sobre el personaje: solo actualiza puntería hasta soltar
+      return;
+    }
+
+    if (g.pointerDown && y >= PLAYER_MIN_Y - 16) {
+      g.pointerActive = true;
+      g.playerTargetX = clamp(inv ? ARENA_W - x : x, 68, ARENA_W - 68);
+      g.playerTargetY = clamp(inv ? PLAYER_MIN_Y + (PLAYER_MAX_Y - y) : y, PLAYER_MIN_Y, PLAYER_MAX_Y);
+    }
+  };
+
+  const especialListo = hud.carga0 >= CARGA_MAX;
+  const traitActual = getSpecialTrait(hud.verde0, hud.morado0);
+  const labelEspecialListo =
+    traitActual === 'hibrido'
+      ? `${nombreEspecialH} ×2 Gig.`
+      : traitActual === 'doble'
+        ? `${nombreEspecialH} ×2`
+        : `${nombreEspecialH} Gig.`;
+  const ganadorFinal: 0 | 1 = victoriasSerie[0] >= 2 ? 0 : 1;
+
+  const finalizarSerie = () => {
+    onFinalizar({
+      golpesHumano: totalesSerie.danio0,
+      golpesRival: totalesSerie.danio1,
+      ultimoGolpeador: totalesSerie.ultimoGolpeador,
+      obstaculosRotos: totalesSerie.obstaculosRotos,
+      vidaAstroMax,
+      ganadorSerie: ganadorFinal,
+      victoriasSerie,
+    });
+  };
+
+  const renderSegmentedHp = (hp: number, esSolar: boolean) => {
+    const pct = clamp((hp / hpMax) * 100, 0, 100);
+    return (
+      <div className="relative h-3 rounded-md bg-[#050814] border border-white/25 overflow-hidden shadow-inner">
+        <div
+          className={`h-full transition-[width] duration-150 ${
+            esSolar
+              ? 'bg-gradient-to-r from-orange-600 via-amber-400 to-yellow-200'
+              : 'bg-gradient-to-r from-indigo-600 via-sky-400 to-cyan-200'
+          }`}
+          style={{ width: `${pct}%` }}
         />
-      ))}
-    </div>
-  );
+        <div className="absolute inset-0 bg-gradient-to-b from-white/30 via-transparent to-black/25 pointer-events-none" />
+        <div className="absolute inset-0 flex pointer-events-none">
+          {[0, 1, 2, 3, 4, 5].map((grp) => (
+            <span key={grp} className="flex-1 border-r border-black/55 last:border-r-0" />
+          ))}
+        </div>
+      </div>
+    );
+  };
+
+  const verdePct = (hud.verde0 / CARGA_MAX) * 100;
+  const moradoPct = (hud.morado0 / CARGA_MAX) * 100;
 
   return (
     <div
-      className="fixed inset-0 z-40 flex flex-col lg:flex-row items-stretch lg:items-center justify-between lg:justify-center gap-2 lg:gap-4 p-2 sm:p-3 bg-[#040610]/96 text-white overflow-hidden"
+      className="fixed inset-0 z-40 flex flex-col items-center justify-center bg-[#040712]/95 backdrop-blur-sm p-1 sm:p-2 overflow-hidden"
       role="dialog"
       aria-modal="true"
-      aria-label="Batalla Astral vertical al mejor de 3"
+      aria-label="Batalla Astral"
     >
-      {/* CABECERA COMPACTA SOLO MÓVIL/TABLET (sin sobreponerse al lienzo) */}
-      <div className="flex lg:hidden items-center justify-between gap-2 px-3 py-2 rounded-xl border border-white/12 bg-[#080d1e] shrink-0">
-        <div className="flex items-center gap-2 min-w-0">
-          <img
-            src={RETRATO_LIDER_MODAL[rival.lider]}
-            alt={rival.lider}
-            referrerPolicy="no-referrer"
-            className="w-7 h-7 rounded-full object-cover border"
-            style={{ borderColor: colorRival }}
-          />
-          <div className="min-w-0">
-            <div className="text-[11px] font-bold truncate leading-none">{rival.lider}</div>
-            <div className="mt-1 flex items-center gap-2">
-              {renderOrbesSerie(victoriasSerie[1], colorRival)}
-              <span className="text-[11px] tabular-nums" style={{ color: colorRivalSoft }}>
-                {hud.golpes1}
-              </span>
-            </div>
-          </div>
-        </div>
-
-        <div className="text-center shrink-0">
-          <div className="text-[10.5px] font-semibold text-[#fde68a] tabular-nums whitespace-nowrap">
-            Asalto {numeroAsalto}/3 · {nombreAstro} {hud.vidaAstro}/{vidaAstroMax}
-          </div>
-          <div className="mt-1 h-1.5 w-28 mx-auto rounded-full bg-white/10 overflow-hidden">
-            <div
-              className="h-full transition-all duration-150"
-              style={{
-                width: `${pctAstro}%`,
-                background: esSolarAstro
-                  ? 'linear-gradient(90deg, #f59e0b, #fef08a)'
-                  : 'linear-gradient(90deg, #3b82f6, #e0f2fe)',
-              }}
-            />
-          </div>
-        </div>
-
-        <div className="flex items-center gap-2 min-w-0">
-          <div className="min-w-0 text-right">
-            <div className="text-[11px] font-bold truncate leading-none">{humano.lider}</div>
-            <div className="mt-1 flex items-center justify-end gap-2">
-              <span className="text-[11px] tabular-nums" style={{ color: colorHumanoSoft }}>
-                {hud.golpes0}
-              </span>
-              {renderOrbesSerie(victoriasSerie[0], colorHumano)}
-            </div>
-          </div>
-          <img
-            src={RETRATO_LIDER_MODAL[humano.lider]}
-            alt={humano.lider}
-            referrerPolicy="no-referrer"
-            className="w-7 h-7 rounded-full object-cover border"
-            style={{ borderColor: colorHumano }}
-          />
-        </div>
-      </div>
-
-      {/* PANEL IZQUIERDO ESCRITORIO: Rival + Astro + Maldiciones */}
-      <aside className="hidden lg:flex flex-col justify-between w-[238px] xl:w-[264px] h-[min(92dvh,860px)] rounded-2xl border border-[#fde68a]/25 bg-[#080d1e]/95 p-4 shrink-0">
-        <div className="space-y-4">
-          <div className="text-[11px] font-semibold tracking-wider text-[#fde68a]">
-            Batalla Astral · Mejor de 3
-          </div>
-
-          <div className="flex items-center gap-3 pb-3 border-b border-white/10">
+      <div className="relative flex flex-col w-full max-w-[680px] h-full max-h-[97dvh] rounded-2xl border border-[#e2c680]/30 bg-gradient-to-b from-[#0b122b] via-[#070b1a] to-[#0a1026] shadow-[0_28px_80px_rgba(0,0,0,0.88)] overflow-hidden">
+        <header className="shrink-0 flex items-center justify-between gap-2 px-3 py-2 border-b border-white/12 bg-[#0a1026]/95">
+          <div className="flex items-center gap-2 min-w-0 flex-1">
             <img
-              src={RETRATO_LIDER_MODAL[rival.lider]}
+              src={RETRATO_RIVAL[rival.lider]}
               alt={rival.lider}
               referrerPolicy="no-referrer"
-              className="w-12 h-12 rounded-full object-cover border-2 shrink-0"
-              style={{ borderColor: colorRival }}
+              className="w-9 h-9 rounded-full object-cover border-2 shrink-0 shadow-md"
+              style={{ borderColor: colorRSoft }}
             />
-            <div className="min-w-0">
-              <div className="font-display text-sm font-bold truncate">{rival.lider}</div>
-              <div className="text-xs text-slate-400">Rival · Arriba</div>
-              <div className="mt-1.5 flex items-center gap-2">
-                {renderOrbesSerie(victoriasSerie[1], colorRival)}
-                <span className="text-[11px] text-slate-300 tabular-nums">
-                  {victoriasSerie[1]}/2 asaltos
+            <div className="min-w-0 flex-1 max-w-[168px]">
+              <div className="flex items-center justify-between text-[11px] font-bold leading-none mb-1">
+                <span className="truncate" style={{ color: colorRSoft }}>
+                  {rival.lider}
+                </span>
+                <span className="tabular-nums text-white/90 text-[10.5px]">
+                  {hud.hp1}/{hpMax}
                 </span>
               </div>
+              {renderSegmentedHp(hud.hp1, esRivalSolar)}
             </div>
           </div>
 
-          <div>
-            <div className="text-[11px] text-slate-400">Impactos de {rival.lider}</div>
-            <div
-              className="font-display text-4xl font-bold tabular-nums leading-tight"
-              style={{ color: colorRivalSoft }}
+          <div className="shrink-0 text-center px-3 py-1 rounded-xl border border-[#e2c680]/30 bg-white/[0.04]">
+            <div className="text-[9px] uppercase tracking-[0.14em] text-[#e2c680]/80 leading-none">
+              Asalto {numeroAsalto} · Bo3
+            </div>
+            <div className="text-sm font-bold tabular-nums text-white leading-tight mt-0.5">
+              <span style={{ color: colorHSoft }}>{victoriasSerie[0]}</span>
+              <span className="mx-1.5 text-white/35">-</span>
+              <span style={{ color: colorRSoft }}>{victoriasSerie[1]}</span>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => setAutoDisparo((v) => !v)}
+              className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-[10.5px] font-semibold transition-colors cursor-pointer ${
+                autoDisparo
+                  ? 'border-amber-300/70 bg-amber-400/20 text-amber-100'
+                  : 'border-white/20 bg-white/5 text-white/75 hover:bg-white/10'
+              }`}
+              title="Activar o pausar el disparo automático"
             >
-              {hud.golpes1}
-            </div>
+              <Crosshair className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">{autoDisparo ? 'Auto' : 'Manual'}</span>
+            </button>
           </div>
+        </header>
 
-          <div className="pt-3 border-t border-white/10">
-            <div className="flex items-center justify-between text-xs font-semibold text-[#fde68a] tabular-nums">
-              <span>{nombreAstro} central</span>
-              <span>
-                {hud.vidaAstro} / {vidaAstroMax} PV
-              </span>
-            </div>
-            <div className="mt-2 h-2.5 rounded-full bg-white/10 overflow-hidden">
-              <div
-                className="h-full transition-all duration-150"
-                style={{
-                  width: `${pctAstro}%`,
-                  background: esSolarAstro
-                    ? 'linear-gradient(90deg, #f59e0b, #fef08a)'
-                    : 'linear-gradient(90deg, #3b82f6, #e0f2fe)',
-                }}
-              />
-            </div>
-            <div className="mt-2 text-[11px] text-slate-400 tabular-nums">
-              Asalto {numeroAsalto} · {hud.obstaculosRestantes} obst. · {hud.obstaculosRotos} rotos
-            </div>
+        {hud.curse && etapa === 'JUGANDO' && (
+          <div className="shrink-0 px-3 py-1 bg-rose-950/90 border-b border-rose-400/45 text-center text-[11px] font-semibold text-rose-200 flex items-center justify-center gap-1.5">
+            <Skull className="w-3.5 h-3.5" />
+            <span>
+              {CURSE_LABELS[hud.curse.id]} ·{' '}
+              {hud.curse.afectado === 0 ? '¡Te afecta!' : `Afecta a ${rival.lider}`} (
+              {hud.curse.tiempo.toFixed(1)}s)
+            </span>
           </div>
+        )}
 
-          {hud.maldicionActiva && (
-            <div className="rounded-xl border border-[#e879f9]/55 bg-[#3b0764]/45 p-3">
-              <div className="flex items-center gap-1.5 text-xs font-bold text-[#f5d0fe]">
-                <Skull className="w-4 h-4 text-[#f43f5e]" />
-                {MALDICION_LABEL[hud.maldicionActiva.id]}
+        <div className="relative flex-1 min-h-0 flex items-center justify-center bg-[#040611] overflow-hidden">
+          <canvas
+            ref={canvasRef}
+            className="h-full w-auto max-w-full aspect-[640/920] touch-none select-none cursor-crosshair"
+            onPointerDown={(e) => {
+              if (e.button === 2) {
+                e.preventDefault();
+                lanzarEspecial(0);
+                return;
+              }
+              const pos = toArenaCoords(e.clientX, e.clientY);
+              if (!pos) return;
+              const g = gRef.current;
+              g.pointerDown = true;
+              g.fireCd[0] = Math.min(g.fireCd[0], 0);
+              const distPlayer = Math.hypot(pos.x - g.playerX, pos.y - (g.playerY - 12));
+              if (distPlayer <= PLAYER_LOCK_GRAB_R) {
+                // Mantener presionado sobre el personaje lo deja quieto para apuntar libremente
+                g.aimLockMode = true;
+              } else {
+                g.aimLockMode = false;
+                updatePointerMove(e.clientX, e.clientY);
+              }
+            }}
+            onPointerMove={(e) => updatePointerMove(e.clientX, e.clientY)}
+            onPointerUp={() => {
+              gRef.current.pointerDown = false;
+              gRef.current.aimLockMode = false;
+            }}
+            onPointerLeave={() => {
+              gRef.current.pointerDown = false;
+              gRef.current.aimLockMode = false;
+            }}
+            onPointerCancel={() => {
+              gRef.current.pointerDown = false;
+              gRef.current.aimLockMode = false;
+            }}
+            onContextMenu={(e) => {
+              e.preventDefault();
+              lanzarEspecial(0);
+            }}
+          />
+
+          {etapa === 'INTRO' && (
+            <div className="absolute inset-0 bg-[#050817]/76 backdrop-blur-[2px] flex items-center justify-center p-4">
+              <div className="w-full max-w-[432px] rounded-2xl border border-[#e2c680]/35 bg-[#0c132c]/96 p-5 text-center shadow-2xl">
+                <div className="inline-flex items-center gap-1.5 text-[10.5px] uppercase tracking-[0.16em] font-semibold text-amber-200/90">
+                  {esHumanoSolar ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
+                  Batalla Astral · 30 PV · Bo3
+                </div>
+                <h2 className="mt-1 font-display text-2xl font-bold text-white">
+                  {humano.lider} vs {rival.lider}
+                </h2>
+                <div className="mt-3 space-y-2 text-left text-[12px] text-white/85 bg-white/[0.04] rounded-xl p-3.5 border border-white/10">
+                  <div className="flex items-start gap-2.5">
+                    <Shield className="w-4 h-4 text-sky-300 shrink-0 mt-0.5" />
+                    <span>
+                      <strong>Orbe de la Vida (3 nódulos):</strong> el daño lo recibe el Sol/Luna detrás
+                      de cada legendario. Protege los disparos fugaces con tu cuerpo; la habilidad fuerte{' '}
+                      <strong>atraviesa</strong> y hace <strong>+3 de daño</strong> en el nódulo central.
+                    </span>
+                  </div>
+                  <div className="flex items-start gap-2.5">
+                    {esHumanoSolar ? (
+                      <Sun className="w-4 h-4 text-emerald-300 shrink-0 mt-0.5" />
+                    ) : (
+                      <Moon className="w-4 h-4 text-purple-300 shrink-0 mt-0.5" />
+                    )}
+                    <span>
+                      <strong>Orbes en órbita (3s):</strong> el{' '}
+                      <span className="text-emerald-300 font-semibold">verde</span> vuelve el ataque{' '}
+                      <strong>doble</strong> y el{' '}
+                      <span className="text-purple-300 font-semibold">morado</span> lo hace{' '}
+                      <strong>más grande</strong>; ambos rebotan hasta salir de pantalla.
+                    </span>
+                  </div>
+                  <div className="flex items-start gap-2.5">
+                    <Star className="w-4 h-4 text-amber-300 shrink-0 mt-0.5" />
+                    <span>
+                      <strong>Apuntado fijo:</strong> mantén pulsado sobre tu legendario para quedarte
+                      quieto y apuntar en cualquier ángulo hasta soltar.
+                    </span>
+                  </div>
+                </div>
+                <p className="mt-2.5 text-[11px] text-white/65">
+                  Arrastra en tu franja inferior o usa WASD/flechas para cubrir · Poderes manuales con 1, 2, 3 · E o clic derecho para {nombreEspecialH}
+                </p>
+                <button
+                  type="button"
+                  onClick={() => iniciarAsalto(1)}
+                  className="mt-4 w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl font-bold text-sm text-[#080d1e] bg-gradient-to-r from-amber-300 via-yellow-200 to-amber-300 hover:brightness-110 transition cursor-pointer shadow-lg"
+                >
+                  <Play className="w-4 h-4 fill-current" />
+                  Comenzar duelo
+                </button>
               </div>
-              <div className="mt-1 text-[11px] text-[#fae8ff]/80 tabular-nums">
-                {hud.maldicionActiva.afectado === 0
-                  ? 'Afecta tus controles'
-                  : hud.maldicionActiva.afectado === 1
-                    ? 'Afecta al rival'
-                    : 'Afecta la arena'}{' '}
-                · {hud.maldicionActiva.tiempo.toFixed(1)}s
+            </div>
+          )}
+
+          {etapa === 'RESULTADO_ASALTO' && (
+            <div className="absolute inset-0 bg-[#050817]/74 backdrop-blur-[2px] flex items-center justify-center p-4">
+              <div className="w-full max-w-[340px] rounded-2xl border border-[#e2c680]/35 bg-[#0c132c]/95 p-5 text-center shadow-2xl">
+                <p className="text-[11px] uppercase tracking-[0.14em] text-white/65">
+                  Fin del asalto {numeroAsalto}
+                </p>
+                <h3
+                  className="mt-1 font-display text-2xl font-bold"
+                  style={{ color: totalesSerie.ultimoGanador === 0 ? colorHSoft : colorRSoft }}
+                >
+                  {totalesSerie.ultimoGanador === 0 ? `¡Gana ${humano.lider}!` : `Gana ${rival.lider}`}
+                </h3>
+                <p className="mt-2 text-xs text-white/80 tabular-nums">
+                  Daño del asalto: {totalesSerie.asaltoDanio0} vs {totalesSerie.asaltoDanio1} · Serie{' '}
+                  <strong>
+                    {victoriasSerie[0]} - {victoriasSerie[1]}
+                  </strong>
+                </p>
+                <button
+                  type="button"
+                  onClick={() => iniciarAsalto(numeroAsalto + 1)}
+                  className="mt-4 w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl font-bold text-sm text-[#080d1e] bg-gradient-to-r from-amber-300 to-sky-300 hover:brightness-110 transition cursor-pointer"
+                >
+                  <Play className="w-4 h-4 fill-current" />
+                  Siguiente asalto
+                </button>
               </div>
-              <div className="mt-1.5 h-1.5 rounded-full bg-white/15 overflow-hidden">
-                <div
-                  className="h-full bg-[#f43f5e]"
-                  style={{
-                    width: `${(hud.maldicionActiva.tiempo / hud.maldicionActiva.maxTiempo) * 100}%`,
-                  }}
-                />
+            </div>
+          )}
+
+          {etapa === 'RESULTADO_FINAL' && (
+            <div className="absolute inset-0 bg-[#050817]/78 backdrop-blur-[2px] flex items-center justify-center p-4">
+              <div className="w-full max-w-[360px] rounded-2xl border border-[#e2c680]/40 bg-[#0c132c]/95 p-5 text-center shadow-2xl">
+                <p className="text-[11px] uppercase tracking-[0.16em] text-white/65">
+                  Serie finalizada ({victoriasSerie[0]} - {victoriasSerie[1]})
+                </p>
+                <h3
+                  className="mt-1 font-display text-2xl font-bold"
+                  style={{ color: ganadorFinal === 0 ? colorHSoft : colorRSoft }}
+                >
+                  {ganadorFinal === 0 ? `¡Victoria de ${humano.lider}!` : `Victoria de ${rival.lider}`}
+                </h3>
+                <p className="mt-2 text-[13px] text-white/85">
+                  Inflige{' '}
+                  <strong className="tabular-nums text-amber-300">
+                    {danioCastilloPotencial(ganadorFinal)} de daño directo
+                  </strong>{' '}
+                  al castillo de {ganadorFinal === 0 ? rival.nombre : humano.nombre}.
+                </p>
+                <button
+                  type="button"
+                  onClick={finalizarSerie}
+                  className="mt-4 w-full px-4 py-2.5 rounded-xl font-bold text-sm text-[#080d1e] bg-gradient-to-r from-amber-300 via-yellow-200 to-amber-300 hover:brightness-110 transition cursor-pointer"
+                >
+                  Volver al tablero
+                </button>
               </div>
             </div>
           )}
         </div>
 
-        <div className="pt-3 border-t border-white/10 text-[11px] text-slate-400 space-y-1.5">
-          <div className="flex items-center gap-1.5 text-slate-300 font-semibold">
-            <AlertTriangle className="w-3.5 h-3.5 text-[#e879f9]" />
-            Obstáculos morados
-          </div>
-          <p className="leading-snug">
-            Contienen maldiciones de entorno (controles invertidos, niebla o tormenta veloz).
-          </p>
-        </div>
-      </aside>
-
-      {/* LIENZO VERTICAL CENTRAL */}
-      <div
-        className="relative flex-1 lg:flex-none min-h-0 flex items-center justify-center lg:h-[min(92dvh,860px)] aspect-[540/880] max-w-full mx-auto rounded-2xl border border-[#fde68a]/40 bg-[#040611] shadow-[0_24px_80px_rgba(0,0,0,0.85)] overflow-hidden select-none"
-        style={{ touchAction: 'none' }}
-        onPointerDown={(e) => {
-          if (etapaRef.current === 'JUGANDO') moverTrampolinDesdePuntero(e.clientX);
-        }}
-        onPointerMove={(e) => {
-          if (etapaRef.current === 'JUGANDO') moverTrampolinDesdePuntero(e.clientX);
-        }}
-      >
-        <canvas
-          ref={canvasRef}
-          className="w-full h-full block cursor-ew-resize"
-          aria-label={`Arena astral vertical contra ${rival.lider}`}
-        />
-
-        {/* Alerta compacta de maldición solo en móvil */}
-        {hud.maldicionActiva && etapa === 'JUGANDO' && (
-          <div className="lg:hidden absolute top-2 left-1/2 -translate-x-1/2 px-3 py-1 rounded-full border border-[#f43f5e]/70 bg-[#3b0764]/90 text-[#fae8ff] text-[11px] font-semibold whitespace-nowrap tabular-nums">
-            {MALDICION_LABEL[hud.maldicionActiva.id]} · {hud.maldicionActiva.tiempo.toFixed(1)}s
-          </div>
-        )}
-
-        {/* ETAPA 1: VOTACIÓN DE 2 DE LOS 4 PODERES */}
-        {etapa === 'VOTACION' && (
-          <div className="absolute inset-0 flex items-center justify-center bg-[#040611]/78 p-4 overflow-y-auto">
-            <div className="w-full max-w-[400px] rounded-2xl border border-[#fde68a]/45 bg-[#080d20]/96 p-5 text-center shadow-2xl">
-              <div className="text-[11px] font-semibold tracking-wider text-[#fde68a]">
-                Votación de poderes · {numVoto} de 2
-              </div>
-              <h2 className="mt-1 font-display text-xl sm:text-2xl font-bold text-white">
-                Elige el poder {numVoto}
-              </h2>
-              <p className="mt-1.5 text-xs text-slate-300 leading-relaxed">
-                1 uso por poder en cada duelo. Si votan distinto se decide en el{' '}
-                <strong className="text-[#fde68a]">Duelo de Estrella Sol y Luna</strong>.
-              </p>
-
-              {votoActual ? (
-                <div className="mt-5 py-4 px-3 rounded-xl border border-[#fde68a]/35 bg-white/5 space-y-2">
-                  <div className="text-xs text-slate-300">
-                    Tú: <strong className="text-white">{votoActual.humano === 'aleatorio' ? 'Aleatorio' : PODERES[votoActual.humano].nombre}</strong>
-                    {' · '}
-                    {rival.lider}: <strong className="text-white">{votoActual.rival === 'aleatorio' ? 'Aleatorio' : PODERES[votoActual.rival].nombre}</strong>
-                  </div>
-                  <div className="text-sm font-semibold text-[#fde68a]">{votoActual.resultadoMsg}</div>
-                </div>
-              ) : (
-                <>
-                  <div className="mt-4 grid grid-cols-1 gap-2">
-                    {disponiblesVoto.map((pid) => {
-                      const p = PODERES[pid];
-                      return (
-                        <button
-                          key={pid}
-                          type="button"
-                          onClick={() => votarPoder(pid)}
-                          className="flex items-start gap-3 text-left p-3 rounded-xl border transition-colors hover:brightness-125 cursor-pointer"
-                          style={{ borderColor: p.border, backgroundColor: p.bg }}
-                        >
-                          <span className="mt-0.5 shrink-0" style={{ color: p.accent }}>
-                            <PowerIcon id={pid} className="w-5 h-5" />
-                          </span>
-                          <span className="min-w-0">
-                            <span className="block text-sm font-bold text-white">{p.nombre}</span>
-                            <span className="block text-[11px] text-slate-200/85 leading-snug mt-0.5">
-                              {p.resumen}
-                            </span>
-                          </span>
-                        </button>
-                      );
-                    })}
-                  </div>
-
-                  <button
-                    type="button"
-                    onClick={() => votarPoder('aleatorio')}
-                    className="mt-3 w-full inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl border border-white/25 bg-white/10 hover:bg-white/18 text-white text-xs font-semibold transition-colors cursor-pointer"
-                  >
-                    <Shuffle className="w-4 h-4" />
-                    Votar aleatorio (sin duelo)
-                  </button>
-                </>
-              )}
-            </div>
-          </div>
-        )}
-
-        {/* ETAPA 2: DUELO DE ESTRELLA SOL Y LUNA */}
-        {etapa === 'DUELO_VOTO' && votoActual && (
-          <div className="absolute inset-0 flex items-center justify-center bg-[#040611]/82 p-4">
-            <div className="w-full max-w-[400px] rounded-2xl border border-[#fde68a]/55 bg-[#080d20]/96 p-5 text-center shadow-2xl">
-              <div className="text-[11px] font-semibold tracking-wider text-[#fde68a]">
-                Votos distintos · Desempate
-              </div>
-              <h2 className="mt-1 font-display text-2xl font-bold text-white">
-                Estrella Sol y Luna
-              </h2>
-
-              <div className="mt-4 flex items-center justify-between gap-2 text-xs">
-                <div className="flex items-center gap-1.5 text-[#fde68a] font-semibold">
-                  <Sun className="w-4 h-4" />
-                  {votoActual.humano !== 'aleatorio' ? PODERES[votoActual.humano].nombre : ''}
-                </div>
-                <span className="text-slate-400">vs</span>
-                <div className="flex items-center gap-1.5 text-[#7dd3fc] font-semibold">
-                  {votoActual.rival !== 'aleatorio' ? PODERES[votoActual.rival].nombre : ''}
-                  <Moon className="w-4 h-4" />
-                </div>
-              </div>
-
-              <p className="mt-3 text-xs text-slate-300">
-                Detén la estrella dentro de la <strong className="text-[#fde68a]">zona dorada central</strong> para imponer tu poder.
-              </p>
-
-              <div className="mt-4 relative h-8 rounded-full bg-[#0f172a] border border-white/20 overflow-hidden">
-                <div
-                  className="absolute top-0 bottom-0 bg-[#f59e0b]/40 border-x border-[#fde047]"
-                  style={{ left: '34%', width: '32%' }}
-                />
-                <div
-                  className="absolute top-1 bottom-1 w-3 rounded-full bg-white shadow-[0_0_16px_#fef08a] -translate-x-1/2"
-                  style={{ left: `${dueloPos}%` }}
-                />
-              </div>
-
-              {dueloResultado ? (
-                <div className="mt-4 text-sm font-bold text-[#fde68a]">{dueloResultado}</div>
-              ) : (
-                <button
-                  type="button"
-                  onClick={resolverDueloEstrella}
-                  className="mt-5 w-full inline-flex items-center justify-center gap-2 py-2.5 px-6 rounded-xl bg-[#f59e0b] hover:bg-[#fbbf24] text-[#140a02] font-display text-sm font-bold transition-colors cursor-pointer"
-                >
-                  <Star className="w-4 h-4 fill-current" />
-                  ¡Detener estrella! (Espacio)
-                </button>
-              )}
-            </div>
-          </div>
-        )}
-
-        {/* ETAPA 3: RESUMEN DE PODERES Y COMIENZO */}
-        {etapa === 'RESUMEN_PODERES' && (
-          <div className="absolute inset-0 flex items-center justify-center bg-[#040611]/76 p-4">
-            <div className="w-full max-w-[390px] rounded-2xl border border-[#fde68a]/50 bg-[#080d20]/96 p-5 text-center shadow-2xl">
-              <div className="text-[11px] font-semibold tracking-wider text-[#fde68a]">
-                Serie al mejor de 3 · Poderes activos
-              </div>
-              <h2 className="mt-1 font-display text-2xl font-bold text-white">
-                Rompe el {nombreAstro}
-              </h2>
-
-              <div className="mt-4 grid grid-cols-2 gap-2.5 text-left">
-                {poderesElegidos.map((pid, idx) => {
-                  const p = PODERES[pid];
-                  return (
-                    <div
-                      key={pid}
-                      className="rounded-xl border p-3"
-                      style={{ borderColor: p.border, backgroundColor: p.bg }}
-                    >
-                      <div className="flex items-center gap-1.5 text-xs font-bold" style={{ color: p.accent }}>
-                        <PowerIcon id={pid} className="w-4 h-4" />
-                        {p.nombre}
-                      </div>
-                      <div className="mt-1 text-[10.5px] text-slate-200/85 leading-snug">
-                        Tecla {idx === 0 ? 'Q' : 'E'} · 1 uso por duelo
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-
-              <p className="mt-3 text-xs text-slate-300 leading-relaxed">
-                Mueve tu trampolín con ratón, dedo o <strong className="text-white">A/D</strong>.
-                Gana quien logre más impactos antes de que explote el {nombreAstro}.
-              </p>
-
-              <button
-                type="button"
-                onClick={() => prepararAsalto(1, ventajaEquinoccio)}
-                className="mt-5 inline-flex items-center justify-center gap-2 px-6 py-2.5 rounded-xl bg-[#f59e0b] hover:bg-[#fbbf24] text-[#140a02] font-display text-sm font-bold transition-colors cursor-pointer"
-              >
-                <Play className="w-4 h-4 fill-current" />
-                Iniciar Asalto 1
-              </button>
-            </div>
-          </div>
-        )}
-
-        {/* ETAPA 4: RESULTADO DE ASALTO */}
-        {etapa === 'RESULTADO_ASALTO' && (
-          <div className="absolute inset-0 flex items-center justify-center bg-[#040611]/78 p-4">
-            <div className="w-full max-w-[390px] rounded-2xl border border-[#fde68a]/55 bg-[#080d20]/96 p-5 text-center shadow-2xl">
-              <div className="text-[11px] font-semibold tracking-wider text-[#fde68a]">
-                Fin del Asalto {numeroAsalto} · Serie {victoriasSerie[0]}-{victoriasSerie[1]}
-              </div>
-              <h2
-                className={`mt-1 font-display text-2xl font-bold ${
-                  totalesSerie.ultimoGanadorAsalto === 0 ? 'text-[#fef08a]' : 'text-[#fb7185]'
-                }`}
-              >
-                {totalesSerie.ultimoGanadorAsalto === 0
-                  ? `Punto para ${humano.lider}`
-                  : `Punto para ${rival.lider}`}
-              </h2>
-
-              <div className="mt-4 grid grid-cols-2 gap-3 py-3 border-y border-white/12">
-                <div>
-                  <div className="text-xs text-slate-400">{humano.lider}</div>
-                  <div
-                    className="font-display text-3xl font-bold tabular-nums"
-                    style={{ color: colorHumanoSoft }}
-                  >
-                    {totalesSerie.golpesAsalto0}
-                  </div>
-                  <div className="text-[10.5px] text-slate-400">impactos</div>
-                </div>
-                <div>
-                  <div className="text-xs text-slate-400">{rival.lider}</div>
-                  <div
-                    className="font-display text-3xl font-bold tabular-nums"
-                    style={{ color: colorRivalSoft }}
-                  >
-                    {totalesSerie.golpesAsalto1}
-                  </div>
-                  <div className="text-[10.5px] text-slate-400">impactos</div>
-                </div>
-              </div>
-
-              <p className="mt-3 text-xs text-slate-300">
-                Los poderes se recargan para el siguiente duelo (1 uso cada uno).
-              </p>
-
-              <button
-                type="button"
-                onClick={() =>
-                  prepararAsalto(
-                    numeroAsalto + 1,
-                    totalesSerie.ultimoGanadorAsalto === 0 ? 1 : 0
-                  )
-                }
-                className="mt-5 inline-flex items-center justify-center gap-2 px-6 py-2.5 rounded-xl bg-[#f59e0b] hover:bg-[#fbbf24] text-[#140a02] font-display text-sm font-bold transition-colors cursor-pointer"
-              >
-                <RotateCcw className="w-4 h-4" />
-                Siguiente asalto ({numeroAsalto + 1})
-              </button>
-            </div>
-          </div>
-        )}
-
-        {/* ETAPA 5: RESULTADO FINAL DE LA SERIE */}
-        {etapa === 'RESULTADO_FINAL' && (
-          <div className="absolute inset-0 flex items-center justify-center bg-[#040611]/82 p-4">
-            <div className="w-full max-w-[400px] rounded-2xl border border-[#fde68a]/60 bg-[#080d20]/96 p-5 text-center shadow-2xl">
-              <div className="text-[11px] font-semibold tracking-wider text-[#fde68a]">
-                Serie finalizada · {victoriasSerie[0]} - {victoriasSerie[1]}
-              </div>
-              <h2
-                className={`mt-1 font-display text-2xl sm:text-3xl font-bold ${
-                  ganoHumanoSerie ? 'text-[#fef08a]' : 'text-[#fb7185]'
-                }`}
-              >
-                {ganoHumanoSerie ? `Victoria de ${humano.lider}` : `Victoria de ${rival.lider}`}
-              </h2>
-
-              <div className="mt-4 grid grid-cols-2 gap-3 py-3 border-y border-white/12">
-                <div>
-                  <div className="text-xs text-slate-400">{humano.lider} (Tú)</div>
-                  <div className="mt-1 flex justify-center">
-                    {renderOrbesSerie(victoriasSerie[0], colorHumano)}
-                  </div>
-                  <div className="mt-1 text-sm font-bold tabular-nums" style={{ color: colorHumanoSoft }}>
-                    {totalesSerie.golpes0} impactos
-                  </div>
-                </div>
-                <div>
-                  <div className="text-xs text-slate-400">{rival.lider} (Rival)</div>
-                  <div className="mt-1 flex justify-center">
-                    {renderOrbesSerie(victoriasSerie[1], colorRival)}
-                  </div>
-                  <div className="mt-1 text-sm font-bold tabular-nums" style={{ color: colorRivalSoft }}>
-                    {totalesSerie.golpes1} impactos
-                  </div>
-                </div>
-              </div>
-
-              <p className="mt-3 text-sm font-semibold text-[#fde68a]">
-                Daño al castillo de {estado.jugadores[ganadorSerie === 0 ? 1 : 0].nombre}: -{danioFinal} PV
-              </p>
-
-              <button
-                type="button"
-                onClick={() =>
-                  onFinalizar({
-                    golpesHumano: totalesSerie.golpes0,
-                    golpesRival: totalesSerie.golpes1,
-                    ultimoGolpeador: totalesSerie.ultimoGolpeador,
-                    obstaculosRotos: totalesSerie.obstaculosRotos,
-                    vidaAstroMax,
-                    ganadorSerie,
-                    victoriasSerie,
-                  })
-                }
-                className="mt-5 inline-flex items-center justify-center gap-2 px-6 py-2.5 rounded-xl bg-[#f59e0b] hover:bg-[#fbbf24] text-[#140a02] font-display text-sm font-bold transition-colors cursor-pointer"
-              >
-                Continuar
-              </button>
-            </div>
-          </div>
-        )}
-      </div>
-
-      {/* PANEL DERECHO ESCRITORIO: Tú + 2 Poderes + Sobrecarga de Cartas */}
-      <aside className="hidden lg:flex flex-col justify-between w-[238px] xl:w-[264px] h-[min(92dvh,860px)] rounded-2xl border border-[#fde68a]/25 bg-[#080d1e]/95 p-4 shrink-0">
-        <div className="space-y-4">
-          <div className="flex items-center gap-3 pb-3 border-b border-white/10">
-            <img
-              src={RETRATO_LIDER_MODAL[humano.lider]}
-              alt={humano.lider}
-              referrerPolicy="no-referrer"
-              className="w-12 h-12 rounded-full object-cover border-2 shrink-0"
-              style={{ borderColor: colorHumano }}
-            />
-            <div className="min-w-0">
-              <div className="font-display text-sm font-bold truncate">{humano.lider}</div>
-              <div className="text-xs text-slate-400">Tú · Abajo</div>
-              <div className="mt-1.5 flex items-center gap-2">
-                {renderOrbesSerie(victoriasSerie[0], colorHumano)}
-                <span className="text-[11px] text-slate-300 tabular-nums">
-                  {victoriasSerie[0]}/2 asaltos
+        <footer className="shrink-0 px-3 py-2 border-t border-white/12 bg-[#0a1026]/98 flex flex-col gap-1.5">
+          <div className="flex items-center justify-between gap-2.5">
+            <div className="flex-1 min-w-0">
+              <div className="flex items-center justify-between text-[11px] font-bold leading-none mb-1">
+                <span className="truncate" style={{ color: colorHSoft }}>
+                  {humano.lider}
+                </span>
+                <span className="tabular-nums text-white/90 text-[10.5px]">
+                  {hud.hp0}/{hpMax}
+                  {hud.escudo0 > 0 && (
+                    <span className="ml-1.5 text-emerald-300 font-extrabold">
+                      +{hud.escudo0} esc.
+                    </span>
+                  )}
                 </span>
               </div>
+              {renderSegmentedHp(hud.hp0, esHumanoSolar)}
             </div>
-          </div>
 
-          <div>
-            <div className="text-[11px] text-slate-400">Impactos de {humano.lider}</div>
-            <div
-              className="font-display text-4xl font-bold tabular-nums leading-tight"
-              style={{ color: colorHumanoSoft }}
+            <button
+              type="button"
+              disabled={!especialListo || etapa !== 'JUGANDO'}
+              onClick={() => lanzarEspecial(0)}
+              className={`shrink-0 flex flex-col items-center justify-center min-w-[166px] px-3 py-1.5 rounded-xl border text-[11px] font-extrabold transition-all ${
+                especialListo && etapa === 'JUGANDO'
+                  ? traitActual === 'doble'
+                    ? 'border-emerald-200 bg-gradient-to-r from-emerald-500 to-teal-400 text-[#041612] shadow-[0_0_22px_rgba(16,185,129,0.65)] animate-pulse cursor-pointer'
+                    : traitActual === 'gigante'
+                      ? 'border-purple-200 bg-gradient-to-r from-purple-500 to-fuchsia-500 text-white shadow-[0_0_22px_rgba(168,85,247,0.65)] animate-pulse cursor-pointer'
+                      : 'border-amber-200 bg-gradient-to-r from-emerald-400 via-amber-300 to-purple-400 text-[#090d1e] shadow-[0_0_24px_rgba(251,191,36,0.65)] animate-pulse cursor-pointer'
+                  : 'border-white/15 bg-white/[0.04] text-white/80 cursor-not-allowed'
+              }`}
             >
-              {hud.golpes0}
-            </div>
+              <span className="flex items-center gap-1 leading-none">
+                {esHumanoSolar ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
+                {especialListo
+                  ? `${labelEspecialListo} (-5) · E`
+                  : `${hud.carga0}/${CARGA_MAX} · V${hud.verde0} / M${hud.morado0}`}
+              </span>
+              {!especialListo && (
+                <span className="mt-1 w-full h-1.5 rounded-full bg-white/10 overflow-hidden flex">
+                  <span
+                    className="h-full bg-gradient-to-r from-emerald-500 to-emerald-300 transition-[width] duration-150"
+                    style={{ width: `${verdePct}%` }}
+                  />
+                  <span
+                    className="h-full bg-gradient-to-r from-purple-500 to-fuchsia-300 transition-[width] duration-150"
+                    style={{ width: `${moradoPct}%` }}
+                  />
+                </span>
+              )}
+            </button>
           </div>
 
-          <div className="pt-3 border-t border-white/10 space-y-2">
-            <div className="text-[11px] font-semibold tracking-wider text-slate-300">
-              Poderes (1 uso por duelo)
-            </div>
-            {poderesElegidos.length === 0 ? (
-              <div className="text-xs text-slate-400">Pendiente de votación…</div>
-            ) : (
-              poderesElegidos.map((pid, idx) => {
-                const p = PODERES[pid];
-                const restante = hud.usos0[pid] ?? 0;
-                const habilitado = etapa === 'JUGANDO' && restante > 0;
+          <div className="flex items-center justify-between gap-2 min-h-[28px]">
+            <div className="flex items-center gap-1.5 flex-wrap">
+              {[0, 1, 2].map((slotIdx) => {
+                const power = hud.poderes0[slotIdx];
+                if (!power) {
+                  return (
+                    <span
+                      key={`slot-${slotIdx}`}
+                      className="inline-flex items-center justify-center w-[76px] h-[26px] rounded-lg border border-dashed border-white/15 bg-white/[0.02] text-[9.5px] font-semibold text-white/30"
+                    >
+                      [{slotIdx + 1}] Vacío
+                    </span>
+                  );
+                }
+                const meta = POWER_META[power];
                 return (
                   <button
-                    key={pid}
+                    key={`slot-${slotIdx}-${power}`}
                     type="button"
-                    disabled={!habilitado}
-                    onClick={() => activarPoder(0, pid)}
-                    className="w-full text-left rounded-xl border p-3 transition-colors disabled:opacity-40 cursor-pointer"
-                    style={{ borderColor: p.border, backgroundColor: p.bg }}
+                    disabled={etapa !== 'JUGANDO'}
+                    onClick={() => usarPoderGuardado(0, slotIdx)}
+                    className="inline-flex items-center gap-1 px-2 h-[26px] rounded-lg border text-[10px] font-bold transition-transform hover:scale-[1.03] active:scale-95 disabled:opacity-45 cursor-pointer shadow-sm"
+                    style={{
+                      backgroundColor: meta.bg,
+                      borderColor: meta.border,
+                      color: meta.color,
+                    }}
+                    title={`Activar ${meta.label} (tecla ${slotIdx + 1})`}
                   >
-                    <div className="flex items-center justify-between gap-2">
-                      <span
-                        className="inline-flex items-center gap-1.5 text-xs font-bold"
-                        style={{ color: p.accent }}
-                      >
-                        <PowerIcon id={pid} className="w-4 h-4" />
-                        {p.nombre}
-                      </span>
-                      <span className="text-[11px] font-semibold text-white/90 tabular-nums">
-                        {restante > 0 ? (idx === 0 ? 'Q' : 'E') : 'Usado'}
-                      </span>
-                    </div>
-                    <div className="mt-1 text-[10.5px] text-slate-200/80 leading-snug">
-                      {p.resumen}
-                    </div>
+                    <span className="text-[8.5px] opacity-75">[{slotIdx + 1}]</span>
+                    {renderPowerIcon(power, 'w-3 h-3')}
+                    <span>{meta.short}</span>
                   </button>
                 );
-              })
-            )}
-          </div>
+              })}
+            </div>
 
-          {(cantAumento > 0 || cantProteccion > 0) && (
-            <div className="pt-3 border-t border-white/10 space-y-2">
-              <div className="text-[11px] font-semibold text-slate-300">Bonos de mano</div>
+            <div className="flex items-center gap-1.5 shrink-0">
+              {hud.rafaga0 > 0 && (
+                <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-amber-500/20 border border-amber-300/40 text-[10px] font-bold text-amber-200 tabular-nums">
+                  <Zap className="w-3 h-3" />
+                  {hud.rafaga0.toFixed(0)}s
+                </span>
+              )}
+              {hud.gemelas0 > 0 && (
+                <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-sky-500/20 border border-sky-300/40 text-[10px] font-bold text-sky-200 tabular-nums">
+                  <Sparkles className="w-3 h-3" />
+                  {hud.gemelas0.toFixed(0)}s
+                </span>
+              )}
               {cantAumento > 0 && (
                 <button
                   type="button"
                   disabled={etapa !== 'JUGANDO'}
-                  onClick={() => usarSobrecargaCarta('aumento')}
-                  className="w-full inline-flex items-center justify-between gap-2 px-3 py-2 rounded-lg border border-[#fb7185]/60 bg-[#4c0519]/80 hover:bg-[#881337] text-[#ffe4e6] text-xs font-semibold disabled:opacity-40 cursor-pointer"
+                  onClick={() => usarCartaBonus('aumento')}
+                  className="inline-flex items-center gap-1 px-2 h-[26px] rounded-lg border border-amber-300/55 bg-amber-500/20 text-amber-100 text-[10px] font-bold hover:bg-amber-500/32 disabled:opacity-40 cursor-pointer"
+                  title="Gasta Aumento para +3 de carga"
                 >
-                  <span className="inline-flex items-center gap-1.5">
-                    <Zap className="w-3.5 h-3.5 text-[#fda4af]" />
-                    Carta +ATQ → Cometa
-                  </span>
-                  <span className="tabular-nums">×{cantAumento}</span>
+                  <Flame className="w-3 h-3" />
+                  +3 ({cantAumento})
                 </button>
               )}
               {cantProteccion > 0 && (
                 <button
                   type="button"
                   disabled={etapa !== 'JUGANDO'}
-                  onClick={() => usarSobrecargaCarta('proteccion')}
-                  className="w-full inline-flex items-center justify-between gap-2 px-3 py-2 rounded-lg border border-[#6ee7b7]/55 bg-[#022c22]/85 hover:bg-[#065f46] text-[#d1fae5] text-xs font-semibold disabled:opacity-40 cursor-pointer"
+                  onClick={() => usarCartaBonus('proteccion')}
+                  className="inline-flex items-center gap-1 px-2 h-[26px] rounded-lg border border-emerald-300/55 bg-emerald-500/20 text-emerald-100 text-[10px] font-bold hover:bg-emerald-500/32 disabled:opacity-40 cursor-pointer"
+                  title="Gasta Protección para +4 de escudo"
                 >
-                  <span className="inline-flex items-center gap-1.5">
-                    <Sparkles className="w-3.5 h-3.5 text-[#6ee7b7]" />
-                    Carta Escudo → Tramp.+
-                  </span>
-                  <span className="tabular-nums">×{cantProteccion}</span>
+                  <Shield className="w-3 h-3" />
+                  +4 ({cantProteccion})
                 </button>
               )}
             </div>
-          )}
-        </div>
-
-        <div className="pt-3 border-t border-white/10 text-[11px] text-slate-400 space-y-1">
-          <div>
-            Mover: <strong className="text-slate-200">Ratón / dedo / A-D</strong>
           </div>
-          <div>
-            Poderes: <strong className="text-slate-200">Q / E</strong>
-          </div>
-          <div className="tabular-nums">
-            {hud.escudoTiempo0 > 0
-              ? `Trampolín+ activo (${hud.escudoTiempo0.toFixed(1)}s)`
-              : hud.cometaListo0
-                ? 'Cometa armado'
-                : hud.murallasAliadas0 > 0
-                  ? `Muralla aliada: ${hud.murallasAliadas0} blq.`
-                  : 'Rompe bloques morados con cuidado'}
-          </div>
-        </div>
-      </aside>
-
-      {/* BARRA INFERIOR COMPACTA SOLO MÓVIL/TABLET */}
-      <div className="flex lg:hidden items-center justify-between gap-2 px-2.5 py-2 rounded-xl border border-white/12 bg-[#080d1e] shrink-0 overflow-x-auto">
-        {poderesElegidos.map((pid, idx) => {
-          const p = PODERES[pid];
-          const restante = hud.usos0[pid] ?? 0;
-          return (
-            <button
-              key={pid}
-              type="button"
-              disabled={etapa !== 'JUGANDO' || restante <= 0}
-              onClick={() => activarPoder(0, pid)}
-              className="flex-1 min-w-0 inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg border text-xs font-semibold disabled:opacity-40 whitespace-nowrap cursor-pointer"
-              style={{ borderColor: p.border, backgroundColor: p.bg, color: p.accent }}
-            >
-              <PowerIcon id={pid} className="w-3.5 h-3.5 shrink-0" />
-              <span className="truncate">
-                {p.nombre} ({restante > 0 ? (idx === 0 ? 'Q' : 'E') : '0'})
-              </span>
-            </button>
-          );
-        })}
-        {cantAumento > 0 && (
-          <button
-            type="button"
-            disabled={etapa !== 'JUGANDO'}
-            onClick={() => usarSobrecargaCarta('aumento')}
-            className="inline-flex items-center gap-1 px-2.5 py-2 rounded-lg border border-[#fb7185]/60 bg-[#4c0519]/80 text-[#ffe4e6] text-xs font-semibold disabled:opacity-40 whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            <Zap className="w-3.5 h-3.5" />+{cantAumento}
-          </button>
-        )}
-        {cantProteccion > 0 && (
-          <button
-            type="button"
-            disabled={etapa !== 'JUGANDO'}
-            onClick={() => usarSobrecargaCarta('proteccion')}
-            className="inline-flex items-center gap-1 px-2.5 py-2 rounded-lg border border-[#6ee7b7]/55 bg-[#022c22]/85 text-[#d1fae5] text-xs font-semibold disabled:opacity-40 whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            <Sparkles className="w-3.5 h-3.5" />+{cantProteccion}
-          </button>
-        )}
+        </footer>
       </div>
     </div>
   );

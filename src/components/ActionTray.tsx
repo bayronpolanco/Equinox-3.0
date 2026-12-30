@@ -42,11 +42,12 @@ const ETIQUETA_ORDEN: Record<OrdenBaraja, string> = {
 const CICLO_ORDEN: OrdenBaraja[] = ['mano', 'tipo', 'dano', 'pv', 'coste', 'nombre'];
 
 const PESO_TIPO: Record<string, number> = {
-  soldado: 0,
-  defensa: 1,
-  hada: 2,
-  especial: 3,
-  tributo: 4,
+  mitica: 0,
+  soldado: 1,
+  defensa: 2,
+  hada: 3,
+  especial: 4,
+  tributo: 5,
 };
 
 export type PestanaBandeja = 'mano' | 'registro';
@@ -133,7 +134,7 @@ export const ActionTray: React.FC<ActionTrayProps> = ({
     if (!esMiTurno) return false;
     const def = CARTAS[id];
     if (def.tipo === 'hada') return puedeUsarHada(estado, humano, id);
-    if (def.tipo === 'especial') return puedeUsarEspecial(estado, humano, id);
+    if (def.tipo === 'especial' || def.tipo === 'mitica') return puedeUsarEspecial(estado, humano, id);
     return puedeInvocar(estado, humano, id);
   };
 
@@ -372,7 +373,7 @@ export const ActionTray: React.FC<ActionTrayProps> = ({
                   ) : (
                     cartasJuego.map(({ id, indice }) => {
                       const def = CARTAS[id];
-                      const esEspecial = def.tipo === 'especial';
+                      const esEspecial = def.tipo === 'especial' || def.tipo === 'mitica';
                       const jugable = esCartaJugable(id);
                       const seleccionada =
                         (modo.tipo === 'DESPLEGAR' && modo.indiceMano === indice) ||
